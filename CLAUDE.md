@@ -121,7 +121,7 @@ o `git merge --allow-unrelated-histories`).
 
 ```bash
 # Clonar en otro equipo (Git Bash)
-git clone --recurse-submodules https://github.com/ylisafne/Cliente-Mu.git C:/dev/Cliente-Mu
+git clone -b main --recurse-submodules https://github.com/ylisafne/Cliente-Mu.git C:/dev/Cliente-Mu
 # Herramientas (una vez): emsdk en C:/dev/tools/emsdk, CMake y Ninja en el venv C:/dev/tools/buildenv
 git clone --depth 1 https://github.com/emscripten-core/emsdk.git C:/dev/tools/emsdk
 C:/dev/tools/emsdk/emsdk.bat install latest && C:/dev/tools/emsdk/emsdk.bat activate latest
