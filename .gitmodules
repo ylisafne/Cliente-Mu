@@ -6,5 +6,5 @@
 	url = https://github.com/libsdl-org/SDL.git
 [submodule "src/ThirdParty/RmlUi"]
 	path = src/ThirdParty/RmlUi
-	url = https://github.com/nitoygo/RmlUi.git
-	branch = integration/sdl-gpu-parity
+	url = https://github.com/ylisafne/RmlUi.git
+	branch = cliente-mu-wgsl
