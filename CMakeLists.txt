@@ -52,7 +52,7 @@ include("${MU_SHADER_VALIDATION_SCRIPT}")
 unset(MU_SHADER_BLOB_DIR)
 
 if(MU_ENABLE_SHADER_COMPILATION)
-    foreach(shader_tool_variable IN ITEMS GLSLANG_EXE SPIRV_CROSS_EXE DXC_EXE)
+    foreach(shader_tool_variable IN ITEMS GLSLANG_EXE SPIRV_CROSS_EXE DXC_EXE NAGA_EXE)
         if(DEFINED ${shader_tool_variable}
                 AND (NOT EXISTS "${${shader_tool_variable}}"
                     OR IS_DIRECTORY "${${shader_tool_variable}}"))
@@ -67,6 +67,11 @@ if(MU_ENABLE_SHADER_COMPILATION)
         DOC "SPIR-V cross-compiler")
     find_program(DXC_EXE NAMES dxc dxc.exe
         DOC "DirectX Shader Compiler")
+    # cargo install naga-cli --version 30.0.2 --locked (docs/build/README.md) puts it in ~/.cargo/bin.
+    find_program(NAGA_EXE NAMES naga
+        HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
+        DOC "naga SPIR-V to WGSL converter")
+    find_package(Python3 COMPONENTS Interpreter)
 
     if(WIN32 AND NOT DXC_EXE AND DEFINED ENV{WindowsSdkDir})
         file(TO_CMAKE_PATH "$ENV{WindowsSdkDir}" windows_sdk_dir)
@@ -94,9 +99,13 @@ if(MU_ENABLE_SHADER_COMPILATION)
             OR IS_DIRECTORY "${SPIRV_CROSS_EXE}"
             OR NOT DXC_EXE
             OR NOT EXISTS "${DXC_EXE}"
-            OR IS_DIRECTORY "${DXC_EXE}")
+            OR IS_DIRECTORY "${DXC_EXE}"
+            OR NOT NAGA_EXE
+            OR NOT EXISTS "${NAGA_EXE}"
+            OR IS_DIRECTORY "${NAGA_EXE}"
+            OR NOT Python3_Interpreter_FOUND)
         message(FATAL_ERROR
-            "MU_ENABLE_SHADER_COMPILATION=ON requires glslangValidator, spirv-cross, and dxc. "
+            "MU_ENABLE_SHADER_COMPILATION=ON requires glslangValidator, spirv-cross, dxc, naga and Python 3. "
             "Install them or configure with MU_ENABLE_SHADER_COMPILATION=OFF.")
     endif()
 
@@ -104,6 +113,7 @@ if(MU_ENABLE_SHADER_COMPILATION)
         OUTPUT "${MU_SHADER_COMPILATION_STAMP}"
         CONTENT
             "mode=ON\nGLSLANG_EXE=${GLSLANG_EXE}\nSPIRV_CROSS_EXE=${SPIRV_CROSS_EXE}\nDXC_EXE=${DXC_EXE}\n"
+            "NAGA_EXE=${NAGA_EXE}\n"
         NEWLINE_STYLE UNIX)
 
     # Shared code the shaders #include; a change rebuilds every shader.
@@ -112,7 +122,7 @@ if(MU_ENABLE_SHADER_COMPILATION)
     file(GLOB MU_SHADER_VARIANT_FILES CONFIGURE_DEPENDS "${MU_SHADER_SOURCE_DIR}/variants/*/*.hlsli")
     # Blobs of a variant or shader that is gone would fail ValidateStagedShaderBlobs and be copied to the game.
     file(GLOB staged_shader_blobs "${MU_SHADER_OUTPUT_DIR}/*.spv" "${MU_SHADER_OUTPUT_DIR}/*.msl"
-        "${MU_SHADER_OUTPUT_DIR}/*.dxil")
+        "${MU_SHADER_OUTPUT_DIR}/*.dxil" "${MU_SHADER_OUTPUT_DIR}/*.wgsl")
     foreach(staged_shader_blob IN LISTS staged_shader_blobs)
         get_filename_component(staged_shader_blob_name "${staged_shader_blob}" NAME)
         if(NOT staged_shader_blob_name IN_LIST MU_SHADER_BLOB_NAMES)
@@ -143,6 +153,7 @@ if(MU_ENABLE_SHADER_COMPILATION)
         set(spv  "${MU_SHADER_OUTPUT_DIR}/${output_stage}.spv")
         set(msl  "${MU_SHADER_OUTPUT_DIR}/${output_stage}.msl")
         set(dxil "${MU_SHADER_OUTPUT_DIR}/${output_stage}.dxil")
+        set(wgsl "${MU_SHADER_OUTPUT_DIR}/${output_stage}.wgsl")
         set(include_dirs ${variant_dir} "${MU_SHADER_ROLES_DIR}")
         set(glslang_includes)
         set(dxc_includes)
@@ -188,7 +199,16 @@ if(MU_ENABLE_SHADER_COMPILATION)
             COMMENT "HLSL to DXIL: ${output_stage}.hlsl"
             VERBATIM
         )
-        set(MU_SHADER_BLOBS "${MU_SHADER_BLOBS}" "${spv}" "${msl}" "${dxil}" PARENT_SCOPE)
+        add_custom_command(
+            OUTPUT "${wgsl}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/shader_wgsl.py"
+                --naga "${NAGA_EXE}" --output "${wgsl}" "${spv}"
+            DEPENDS "${spv}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/shader_wgsl.py" "${MU_SHADER_COMPILATION_STAMP}"
+                "${NAGA_EXE}"
+            COMMENT "SPIR-V to WGSL: ${output_stage}.spv"
+            VERBATIM
+        )
+        set(MU_SHADER_BLOBS "${MU_SHADER_BLOBS}" "${spv}" "${msl}" "${dxil}" "${wgsl}" PARENT_SCOPE)
     endfunction()
 
     file(GLOB MU_SHADER_INCLUDES CONFIGURE_DEPENDS "${MU_SHADER_SOURCE_DIR}/*.hlsli" "${MU_SHADER_ROLES_DIR}/*.hlsli")

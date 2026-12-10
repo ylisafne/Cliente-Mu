@@ -1200,8 +1200,8 @@ bool SkillElf(CHARACTER* c, const ITEM* p)
                     SendRequestMagicContinue(Spe_Num, (c->PositionX),
                         (c->PositionY), (BYTE)(o->Angle[2] / 360.f * 256.f), 0, 0, TKey, 0);
                     SetPlayerAttack(c);
-                    if (o->Type != MODEL_PLAYER && o->Kind != KIND_PLAYER)
-                        CreateArrows(c, o, NULL, FindHotKey((c->Skill)), 1);
+                    // Drawn now: the server's answer draws no arrows for the hero (ArrowSkills.h).
+                    CreateArrows(c, o, NULL, FindHotKey(Spe_Num), 1, Spe_Num);
                     Success = true;
                 }
                 break;
@@ -1226,8 +1226,8 @@ bool SkillElf(CHARACTER* c, const ITEM* p)
                     SendRequestMagicContinue(Spe_Num, (c->PositionX),
                         (c->PositionY), ((o->Angle[2] / 360.f) * 255), byValue, angle, TKey, 0);
                     SetPlayerAttack(c);
-                    if (o->Type != MODEL_PLAYER)
-                        CreateArrows(c, o, NULL, FindHotKey((c->Skill)), Spe_Num - AT_SKILL_BLAST_CROSSBOW4 + 2);
+                    // Drawn now: the server's answer draws no arrows for the hero (ArrowSkills.h).
+                    CreateArrows(c, o, NULL, FindHotKey(Spe_Num), Spe_Num - AT_SKILL_BLAST_CROSSBOW4 + 2);
 
                     Success = true;
                 }

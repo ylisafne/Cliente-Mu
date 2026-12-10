@@ -1,6 +1,10 @@
 #pragma once
 
 #include <SDL3/SDL_gpu.h>
+#if defined(__EMSCRIPTEN__)
+// The browser build's SDL GPU is XDL_wgpu (cmake/targets/web.cmake), which adds the WGSL format.
+#include <XDL_wgpu.h>
+#endif
 
 #include <array>
 #include <string>
@@ -23,6 +27,10 @@ inline constexpr std::array kShaderFormats{
     ShaderFormat{SDL_GPU_SHADERFORMAT_DXIL, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, "dxil", "main"},
     // spirv-cross renames "main" to "main0" in MSL because Metal reserves "main".
     ShaderFormat{SDL_GPU_SHADERFORMAT_MSL, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, "msl", "main0"},
+#if defined(__EMSCRIPTEN__)
+    // Converted from the SPIR-V by scripts/shader_wgsl.py, with the bindings XDL_wgpu expects.
+    ShaderFormat{SDL_GPU_SHADERFORMAT_WGSL, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_WGSL_BOOLEAN, "wgsl", "main"},
+#endif
 };
 
 // The first shipped format among `accepted` (SDL_GetGPUShaderFormats), or nullptr when the device takes none.
@@ -38,7 +46,7 @@ inline constexpr std::array kShaderFormats{
     return nullptr;
 }
 
-// The shipped extensions, "spv, dxil, msl", for error messages.
+// The shipped extensions, "spv, dxil, msl" (and "wgsl" in the browser build), for error messages.
 [[nodiscard]] inline std::string ShaderFormatNames()
 {
     std::string names;

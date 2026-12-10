@@ -50,6 +50,7 @@
 #include "Engine/Object/ZzzInterface.h"
 #include "Engine/Object/ZzzInventory.h"
 #include "Render/Effects/StatDownDebuffLights.h"
+#include "GameLogic/Combat/ArrowSkills.h"
 #include "GameLogic/Buffs/PartyBuffs.h"
 #include "Render/Effects/ZzzEffect.h"
 #include "Engine/Object/ZzzOpenData.h"
@@ -4834,6 +4835,8 @@ void MoveCharacter(CHARACTER* c, OBJECT* o)
         break;
         }
 
+        // The hero drew these arrows when it shot (ArrowSkills.h).
+        const bool heroDrewArrows = c == Hero && GameLogic::Combat::ArrowSkills::IsDrawnAtCast(c->Skill);
         if (c->TargetCharacter == -1)
         {
             BYTE Skill = 0;
@@ -4841,8 +4844,8 @@ void MoveCharacter(CHARACTER* c, OBJECT* o)
                 || c->Skill == AT_SKILL_TRIPLE_SHOT_STR
                 || c->Skill == AT_SKILL_TRIPLE_SHOT_MASTERY)
                 Skill = 1;
-            if ((o->Type == MODEL_PLAYER && Engine::Object::IsBowAttackAction(o->CurrentAction)) ||
-                (o->Type != MODEL_PLAYER && o->Kind == KIND_PLAYER))
+            if (!heroDrewArrows && ((o->Type == MODEL_PLAYER && Engine::Object::IsBowAttackAction(o->CurrentAction)) ||
+                (o->Type != MODEL_PLAYER && o->Kind == KIND_PLAYER)))
             {
                 if (AT_SKILL_MULTI_SHOT != (c->Skill))
                     CreateArrows(c, o, NULL, FindHotKey((c->Skill)), Skill, (c->Skill));
@@ -4859,7 +4862,7 @@ void MoveCharacter(CHARACTER* c, OBJECT* o)
         {
             CHARACTER* tc = &CharactersClient[c->TargetCharacter];
             OBJECT* to = &tc->Object;
-            if (o->Type == MODEL_PLAYER && Engine::Object::IsBowAttackAction(o->CurrentAction))
+            if (!heroDrewArrows && o->Type == MODEL_PLAYER && Engine::Object::IsBowAttackAction(o->CurrentAction))
             {
                 if (AT_SKILL_MULTI_SHOT != (c->Skill))
                     CreateArrows(c, o, to, FindHotKey((c->Skill)), 0, (c->Skill));
@@ -4912,7 +4915,8 @@ void MoveCharacter(CHARACTER* c, OBJECT* o)
             case AT_SKILL_TRIPLE_SHOT:
             case AT_SKILL_TRIPLE_SHOT_STR:
             case AT_SKILL_TRIPLE_SHOT_MASTERY:
-                CreateArrows(c, o, NULL, FindHotKey((c->Skill)), 1);
+                if (!heroDrewArrows)
+                    CreateArrows(c, o, NULL, FindHotKey((c->Skill)), 1);
                 break;
             case AT_SKILL_PENETRATION:
             case AT_SKILL_PENETRATION_STR:

@@ -40,8 +40,17 @@ void TextureDecodePool::Post(std::function<void()> job)
 
 unsigned TextureDecodePool::DefaultThreadCount()
 {
+#if defined(__EMSCRIPTEN__)
+    // None in the browser: loads decode on the thread that asks for them (CGlobalBitmap::QueueLoad). The page's main
+    // thread cannot sleep, so waiting there for a decode thread spins, and a decode thread that stops (an iPhone's
+    // WebKit froze the page in the first load batch, with nothing logged) leaves it spinning for good; on the main
+    // thread a failing decode fails where the page sees it. The loading steps are spread over frames either way.
+    return 0u;
+#else
+    constexpr unsigned kMaximum = 8u;
     const unsigned hardware = std::thread::hardware_concurrency();
-    return std::clamp(hardware > 1 ? hardware - 1 : 1u, 1u, 8u);
+    return std::clamp(hardware > 1 ? hardware - 1 : 1u, 1u, kMaximum);
+#endif
 }
 
 void TextureDecodePool::Run()

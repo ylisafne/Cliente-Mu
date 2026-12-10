@@ -197,6 +197,8 @@
       "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_C_FLAGS": "-pthread -msimd128",
+        "CMAKE_CXX_FLAGS": "-pthread -msimd128",
         "ENABLE_EDITOR": "OFF",
         "ENABLE_CONTROL_SOCKET": "OFF",
         "ENABLE_IN_GAME_TESTS": "OFF",

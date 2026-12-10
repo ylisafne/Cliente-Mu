@@ -843,11 +843,19 @@ void CGlobalBitmap::QueueLoad(TextureDecodeRequest&& request)
             return result;
         });
     Render::Sprites::PendingTextureLoads::Load load{std::move(request), decode->get_future()};
-    if (!m_pending->pool)
+    if (m_pending->threads == 0)
     {
-        m_pending->pool.emplace(m_pending->threads);
+        // No decode threads (TextureDecodePool::DefaultThreadCount): decoded here, committed just below.
+        (*decode)();
     }
-    m_pending->pool->Post([decode] { (*decode)(); });
+    else
+    {
+        if (!m_pending->pool)
+        {
+            m_pending->pool.emplace(m_pending->threads);
+        }
+        m_pending->pool->Post([decode] { (*decode)(); });
+    }
     m_pending->loads.emplace(index, std::move(load));
     m_pending->order.push_back(index);
     ++m_pending->queued;
@@ -855,7 +863,7 @@ void CGlobalBitmap::QueueLoad(TextureDecodeRequest&& request)
     // Decoded pixels wait in memory until they commit. At most one load per worker runs ahead, and while the
     // decoded ones hold more than the budget the oldest commit first: at most the budget plus a texture per worker.
     constexpr std::size_t DecodedBytesBudget = std::size_t{256} * 1024u * 1024u;
-    const std::size_t maxPending = m_pending->pool->ThreadCount();
+    const std::size_t maxPending = m_pending->pool ? m_pending->pool->ThreadCount() : 0u;
     while (!m_pending->order.empty() &&
            (m_pending->loads.size() > maxPending || m_pending->decodedBytes > DecodedBytesBudget))
     {

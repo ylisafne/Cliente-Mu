@@ -789,7 +789,7 @@ static bool StageAppended(SDL_GPUTransferBuffer* transfer, SDL_GPUBuffer* buffer
     {
         return true;
     }
-    void* mapped = SDL_MapGPUTransferBuffer(s_device, transfer, true);
+    void* mapped = SDL_MapGPUTransferBuffer(s_device, transfer, Render::TargetUploadsCycleTransferBuffers());
     if (!mapped)
     {
         return false;
@@ -3625,7 +3625,8 @@ public:
             s_skinnedMeshTransferCapacity = capacity;
         }
 
-        void* mapped = SDL_MapGPUTransferBuffer(s_device, s_skinnedMeshTransferBuf, true);
+        void* mapped =
+            SDL_MapGPUTransferBuffer(s_device, s_skinnedMeshTransferBuf, Render::TargetUploadsCycleTransferBuffers());
         if (!mapped)
         {
             return false;
@@ -5903,9 +5904,9 @@ public:
             }
         }
 
-        // Cycled, so frames still in flight keep reading the previous heights.
-        auto* grid = static_cast<Render::TerrainHeightGrid*>(
-            SDL_MapGPUTransferBuffer(s_device, s_terrainHeightTransferBuf, true));
+        // Cycled where the target needs it, so frames still in flight keep reading the previous heights.
+        auto* grid = static_cast<Render::TerrainHeightGrid*>(SDL_MapGPUTransferBuffer(
+            s_device, s_terrainHeightTransferBuf, Render::TargetUploadsCycleTransferBuffers()));
         if (!grid)
         {
             mu::log::Get("render")->error("SDL_gpu -- failed to map terrain height buffer: {}", SDL_GetError());
@@ -6822,7 +6823,8 @@ private:
         auto createShader = [&](const char* name, const char* stage, SDL_GPUShaderStage shaderStage, Uint32 numSamplers,
                                 Uint32 numStorageBuffers, Uint32 numUniformBuffers, bool fatal) -> SDL_GPUShader*
         {
-            const std::vector<Uint8> blob = LoadShaderBlob(name, stage, shaderFormat.extension);
+            std::vector<Uint8> blob = LoadShaderBlob(name, stage, shaderFormat.extension);
+            Render::AdaptTargetShaderBlob(blob);
             if (blob.empty())
             {
                 if (fatal)

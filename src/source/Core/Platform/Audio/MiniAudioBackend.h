@@ -96,6 +96,9 @@ private:
     void ReleaseMusicStream();
 
     ma_engine m_engine{};
+    // The browser build's own resource manager, without job threads (see Initialize()); unused elsewhere.
+    ma_resource_manager m_resourceManager{};
+    bool m_ownsResourceManager = false;
 
     // Whether `buffer` has a slot; LoadSound adds the slots up to a number
     // after the SOUND_* list.

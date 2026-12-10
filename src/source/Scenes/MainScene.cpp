@@ -20,6 +20,8 @@
 #include "Render/Terrain/ZzzLodTerrain.h"
 #include "Engine/Object/ZzzInterface.h"
 #include "Input/Selection.h"
+#include "GameLogic/Automation/TouchCombat.h"
+#include "GameLogic/Automation/TouchWalk.h"
 #include "Render/Effects/ZzzEffect.h"
 #include "World/MapInfra/MapManager.h"
 #include "UI/Core/SceneUICoordinator.h"
@@ -426,6 +428,14 @@ void MoveMainScene()
         MouseOnWindow = true;
 
     UpdateUIAndInput();
+
+    // A phone's joystick and its held skill or attack button, which act without the cursor (the browser build's page
+    // holds them). The stick goes first: a player walking away is not pulled back to a monster.
+    GameLogic::Automation::TouchWalk::Tick();
+    if (!GameLogic::Automation::TouchWalk::IsHeld())
+    {
+        GameLogic::Automation::TouchCombat::Tick();
+    }
 
     if (ErrorMessage != 0)
         MouseOnWindow = true;

@@ -1,6 +1,9 @@
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 #include "stdafx.h"
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/html5.h>
+#endif
 #include "Core/Utilities/Random.h"
 #include "Core/Input/KeyState.h"
 #include "Core/Utilities/FrameProfiler.h"
@@ -60,6 +63,7 @@
 #include "Core/Utilities/Benchmark/BenchRecorder.h"
 #include <SDL3/SDL.h>
 #include "Core/Content/ContentAudit.h"
+#include "Core/Content/ContentSource.h"
 #include "Core/Content/ContentStore.h"
 #include "Render/Models/ZzzBMD.h"
 #include "Engine/Object/ZzzInfomation.h"
@@ -1785,6 +1789,17 @@ bool IterateClient()
             // The first frame has something to draw now.
             if ((SDL_GetWindowFlags(g_sdlWindow) & SDL_WINDOW_HIDDEN) != 0)
                 SDL_ShowWindow(g_sdlWindow);
+#if defined(__EMSCRIPTEN__)
+            // The canvas follows the page (SDL_WINDOW_FILL_DOCUMENT); the size it takes when shown and when the page
+            // changes size doesn't reliably come as SDL_EVENT_WINDOW_RESIZED, so the game takes it here.
+            {
+                int pageWidth = 0;
+                int pageHeight = 0;
+                if (SDL_GetWindowSize(g_sdlWindow, &pageWidth, &pageHeight) &&
+                    (pageWidth != static_cast<int>(WindowWidth) || pageHeight != static_cast<int>(WindowHeight)))
+                    HandleWindowResize(pageWidth, pageHeight);
+            }
+#endif
             // While a map change loads, the game draws nothing: a short load holds the last frame, a long one
             // shows the loading screen.
             if (!World::MapLoad::Active())
@@ -2079,7 +2094,7 @@ static void SetWorkingDirectoryToBasePath()
 static std::string OpenContent()
 {
     const std::string root = reinterpret_cast<const char*>(ClientFolder().u8string().c_str());
-    SDL_Storage* storage = SDL_OpenTitleStorage(root.empty() ? nullptr : root.c_str(), 0);
+    SDL_Storage* storage = Content::OpenTargetStorage(root);
     if (storage == nullptr)
     {
         return "cannot open " + root + " (" + SDL_GetError() + "), reading the working directory";
@@ -2212,6 +2227,20 @@ bool StartClient(char* szCmdLine)
     // Apply window settings from INI
     WindowWidth = GameConfig::GetInstance().GetWindowWidth();
     WindowHeight = GameConfig::GetInstance().GetWindowHeight();
+#if defined(__EMSCRIPTEN__)
+    // In the browser the game takes the size the page shows its canvas at, not the configured one: before anything
+    // derives a scale or a view from the size.
+    {
+        double pageWidth = 0.0;
+        double pageHeight = 0.0;
+        if (emscripten_get_element_css_size("#canvas", &pageWidth, &pageHeight) == EMSCRIPTEN_RESULT_SUCCESS &&
+            pageWidth >= 1.0 && pageHeight >= 1.0)
+        {
+            WindowWidth = static_cast<decltype(WindowWidth)>(pageWidth);
+            WindowHeight = static_cast<decltype(WindowHeight)>(pageHeight);
+        }
+    }
+#endif
     const WindowMode windowMode = GameConfig::GetInstance().GetWindowMode();
     SetWindowModeGlobals(windowMode);
 
@@ -2297,8 +2326,12 @@ bool StartClient(char* szCmdLine)
 #endif
 
     // Hidden until the first frame is about to draw (IterateClient), so the setup below shows no black window.
-    const SDL_WindowFlags windowFlags =
+    SDL_WindowFlags windowFlags =
         Core::Platform::BuildSDLWindowFlags(windowMode != WindowMode::Windowed, false) | SDL_WINDOW_HIDDEN;
+#if defined(__EMSCRIPTEN__)
+    // In the browser the page is the window: the canvas fills it and follows its size (the game's size, above).
+    windowFlags |= SDL_WINDOW_FILL_DOCUMENT | SDL_WINDOW_RESIZABLE;
+#endif
 
     g_sdlWindow =
         SDL_CreateWindow("MU Online", static_cast<int>(WindowWidth), static_cast<int>(WindowHeight), windowFlags);
@@ -2530,6 +2563,7 @@ bool StartClient(char* szCmdLine)
 
     Core::Platform::ApplyProcessLocale();
 
+    g_ErrorReport.Write(L"> To start the input and the UI system.\r\n");
     CInput::Instance().Create(g_hWnd, WindowWidth, WindowHeight);
 
     if (g_pNewUISystem != nullptr)
@@ -2542,6 +2576,7 @@ bool StartClient(char* szCmdLine)
     }
 
     // One miniaudio backend owns both music and sound effects on every platform.
+    g_ErrorReport.Write(L"> To start the audio.\r\n");
     if (g_platformAudio == nullptr)
     {
         g_platformAudio = new mu::MiniAudioBackend();
@@ -2552,6 +2587,7 @@ bool StartClient(char* szCmdLine)
     }
     AudioPlayer::Initialize();
     g_teardown.Push([] { DestroySound(); });
+    g_ErrorReport.Write(L"> Audio started.\r\n");
 
     {
         int value = AudioPlayer::ClampVolume(GameConfig::GetInstance().GetSoundVolume());
@@ -2592,6 +2628,7 @@ bool StartClient(char* szCmdLine)
     g_pUIMapName = new CUIMapName; // rozy
 
     g_BuffSystem = BuffStateSystem::Make();
+    g_ErrorReport.Write(L"> To start the animation task pool.\r\n");
     AnimationTaskPool::Instance().Initialize();
 
     g_MapProcess = MapProcess::Make();
@@ -2677,6 +2714,7 @@ bool StartClient(char* szCmdLine)
                 g_bGameServerConnected = false;
             }
         });
+    g_ErrorReport.Write(L"> Client started.\r\n");
     return true;
 }
 

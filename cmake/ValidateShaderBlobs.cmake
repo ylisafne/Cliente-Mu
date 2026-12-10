@@ -42,7 +42,8 @@ set(MU_SHADER_STAGE_NAMES
 # Each "<variant>|<shader>|<variant folder>" (ShaderVariants.cmake).
 include("${CMAKE_CURRENT_LIST_DIR}/ShaderVariants.cmake")
 mu_shader_variants(MU_SHADER_VARIANTS "${CMAKE_CURRENT_LIST_DIR}/../src/shaders" ${MU_SHADER_STAGE_NAMES})
-set(MU_SHADER_BLOB_FORMATS spv msl dxil)
+# wgsl: the browser build's (scripts/shader_wgsl.py converts the SPIR-V).
+set(MU_SHADER_BLOB_FORMATS spv msl dxil wgsl)
 set(MU_SHADER_BLOB_NAMES)
 block(SCOPE_FOR VARIABLES)
     set(variant_stage_names)
@@ -96,6 +97,12 @@ block(SCOPE_FOR VARIABLES)
             if(NOT blob_header STREQUAL "44584243")
                 list(APPEND shader_blob_errors "${blob_name}: invalid DXIL header ${blob_header}")
             endif()
+        elseif(blob_name MATCHES "\\.wgsl$")
+            file(READ "${blob_path}" blob_contents)
+            string(FIND "${blob_contents}" "\nfn main(" entry_point_position)
+            if(entry_point_position EQUAL -1)
+                list(APPEND shader_blob_errors "${blob_name}: missing WGSL main entry point")
+            endif()
         else()
             file(READ "${blob_path}" blob_contents)
             string(FIND "${blob_contents}" " main0(" entry_point_position)
@@ -109,6 +116,7 @@ block(SCOPE_FOR VARIABLES)
         "${MU_SHADER_BLOB_DIR}/*.spv"
         "${MU_SHADER_BLOB_DIR}/*.msl"
         "${MU_SHADER_BLOB_DIR}/*.dxil"
+        "${MU_SHADER_BLOB_DIR}/*.wgsl"
     )
     foreach(blob_path IN LISTS actual_shader_blobs)
         get_filename_component(blob_name "${blob_path}" NAME)

@@ -1,0 +1,1656 @@
+<!DOCTYPE html>
+<!-- The browser build's page (cmake/targets/web.cmake copies it beside Main.js). It must be served cross-origin
+     isolated: Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp
+     (scripts/serve_web.py does for local testing).
+
+     Besides starting the game it:
+     - downloads the files the game needs up to the login screen, many at once, and keeps every downloaded content
+       file in the browser's Cache Storage, so a second visit starts from the device (Module.muFetchContent, also used
+       for the map and monster packs, Core/Content/Adapters/ContentPacksHttp.cpp);
+     - shows a loader with progress, and a retry when the start fails;
+     - on a phone or a tablet (told by the browser, detectMobile), puts touch controls over the game: a joystick
+       that walks, skill buttons that pick a skill and cast it while held (on the selected or the nearest monster; a long press keeps
+       it casting), an attack button, potion keys, the MU Helper, the game's
+       windows, an on-screen keyboard for the chat, full screen, landscape and the screen kept awake;
+     - on a phone, while the game's login window waits for the account, shows a login form of the page's own: the
+       game's fields can't open the device's keyboard, these can (and a password manager can fill them).
+     The controls only send the pointer and key events a mouse and a keyboard would, and ask the game where the hero
+     stands and which scene runs (App/Platform/Adapters/PageBridgeWeb.cpp). -->
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#000000">
+  <title>MU Online</title>
+  <style>
+    html, body {
+      margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    }
+    #canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none; touch-action: none; }
+    #log, #mu-loader-log { -webkit-user-select: text; user-select: text; }
+    #mu-copy-log {
+      position: fixed; z-index: 51; left: 6px; bottom: 6px; display: none; padding: 8px 12px; font: 13px sans-serif;
+      background: #302619; border: 1px solid #c9a55a; color: #ffe0a0; border-radius: 4px;
+    }
+    body.mu-log-shown #mu-copy-log { display: block; }
+    #log {
+      position: fixed; left: 0; top: 0; max-width: 60vw; max-height: 45vh; overflow: auto; margin: 0; padding: 6px;
+      background: rgba(0, 0, 0, 0.7); color: #9fd; font: 11px monospace; white-space: pre-wrap; display: none; z-index: 50;
+    }
+
+    /* Loader */
+    #mu-loader {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 40;
+      background: radial-gradient(ellipse at center, #1d160d 0%, #000 75%); color: #e8d6a8; font: 15px sans-serif;
+    }
+    #mu-loader.hidden { display: none; }
+    .mu-loader-box { width: min(420px, 86vw); text-align: center; }
+    .mu-loader-title { font: bold 28px serif; letter-spacing: 3px; color: #f2cf7a; text-shadow: 0 0 12px #a8741b; }
+    #mu-loader-phase { margin-top: 18px; }
+    .mu-loader-bar { margin-top: 12px; height: 8px; border: 1px solid #6f5527; background: #120d06; border-radius: 4px; overflow: hidden; }
+    #mu-loader-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #8a5d17, #f2cf7a); transition: width 0.2s; }
+    #mu-loader-small { margin-top: 8px; font-size: 12px; color: #a9977a; min-height: 1.2em; }
+    .mu-button {
+      padding: 10px 18px; background: #302619; border: 1px solid #c9a55a; color: #ffe0a0; font: inherit; border-radius: 4px; cursor: pointer;
+    }
+    #mu-loader-actions { margin-top: 16px; display: none; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    #mu-loader-actions.shown { display: flex; }
+    #mu-loader-previous, #mu-loader-skip { display: none; margin-top: 14px; }
+    #mu-loader-skip.shown { display: inline-block; }
+    #mu-loader-previous.shown { display: inline-block; }
+    #mu-loader-log {
+      display: none; margin: 12px 0 0; max-height: 30vh; overflow: auto; text-align: left; white-space: pre-wrap;
+      font: 11px monospace; color: #c9b892; background: rgba(0, 0, 0, 0.5); padding: 6px; border-radius: 4px;
+    }
+    #mu-loader-log.shown { display: block; }
+
+    /* Rotate prompt */
+    #mu-rotate {
+      position: fixed; inset: 0; z-index: 45; display: none; align-items: center; justify-content: center; text-align: center;
+      background: #000; color: #e8d6a8; font: 18px sans-serif; padding: 24px;
+    }
+    body.mu-mobile.mu-portrait #mu-rotate { display: flex; }
+    .mu-rotate-icon { font-size: 56px; display: block; margin-bottom: 12px; animation: mu-rotate 1.6s ease-in-out infinite; }
+    @keyframes mu-rotate { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
+
+    /* Touch controls */
+    #mu-touch { display: none; }
+    body.mu-mobile.mu-in-game #mu-touch { display: block; }
+    body.mu-typing #mu-touch .mu-hide-typing { display: none; }
+    .mu-pad {
+      position: fixed; z-index: 20; left: calc(18px + env(safe-area-inset-left)); bottom: 18px; width: 30vmin; height: 30vmin;
+      min-width: 110px; min-height: 110px; border-radius: 50%; touch-action: none;
+      background: radial-gradient(circle, rgba(255, 220, 150, 0.10), rgba(0, 0, 0, 0.35)); border: 2px solid rgba(240, 200, 120, 0.45);
+    }
+    .mu-pad-knob {
+      position: absolute; left: 50%; top: 50%; width: 40%; height: 40%; margin: -20% 0 0 -20%; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, rgba(255, 230, 170, 0.85), rgba(150, 100, 30, 0.85));
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.6); pointer-events: none;
+    }
+    .mu-pad.active { border-color: rgba(255, 215, 130, 0.9); }
+    .mu-key {
+      width: 11vmin; height: 11vmin; min-width: 42px; min-height: 42px; max-width: 64px; max-height: 64px; border-radius: 50%;
+      border: 2px solid rgba(240, 200, 120, 0.55); background: rgba(20, 14, 6, 0.55); color: #ffe6b0;
+      font: bold 15px sans-serif; display: flex; align-items: center; justify-content: center; touch-action: none; padding: 0;
+    }
+    .mu-key.small { width: 9vmin; height: 9vmin; min-width: 36px; min-height: 36px; font-size: 13px; }
+    .mu-key.big { width: 17vmin; height: 17vmin; min-width: 64px; min-height: 64px; max-width: 96px; max-height: 96px; font-size: 13px; grid-row: span 2; }
+    .mu-key.pressed { background: rgba(200, 150, 60, 0.75); }
+    .mu-key.on { background: rgba(190, 60, 30, 0.75); border-color: #ffb070; }
+    /* Skill buttons: the hero's skills (its hotkeys first) with their icons; held = cast. The attack button shows the
+       current skill. */
+    .mu-skills {
+      position: fixed; z-index: 20; right: calc(14px + env(safe-area-inset-right) + max(19vmin, 72px)); bottom: 12px;
+      display: grid; grid-template-columns: repeat(3, auto); gap: 7px; direction: rtl;
+    }
+    .mu-skill {
+      position: relative; width: 12vmin; height: 12vmin; min-width: 46px; min-height: 46px; max-width: 70px; max-height: 70px;
+      border-radius: 50%; border: 2px solid rgba(240, 200, 120, 0.55); background: rgba(20, 14, 6, 0.6); padding: 0;
+      overflow: hidden; touch-action: none; direction: ltr; color: #ffe6b0; font: bold 11px sans-serif;
+    }
+    .mu-skill.empty { display: none; }
+    .mu-skill .mu-icon {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background-repeat: no-repeat;
+      pointer-events: none; border-radius: 3px;
+    }
+    .mu-skill .mu-cd {
+      position: absolute; inset: 0; pointer-events: none; border-radius: 50%;
+      background: conic-gradient(rgba(0, 0, 0, 0.68) calc(var(--cd, 0) * 1turn), transparent 0);
+    }
+    .mu-skill .mu-num {
+      position: absolute; right: 18%; bottom: 6%; pointer-events: none; text-shadow: 0 0 3px #000, 0 0 2px #000;
+    }
+    .mu-skill.current { border-color: #ffd27a; box-shadow: 0 0 8px rgba(255, 200, 90, 0.75); }
+    .mu-skill.active { background: rgba(200, 150, 60, 0.75); transform: scale(0.94); }
+    .mu-skill.auto { border-color: #7dff8a; box-shadow: 0 0 10px rgba(120, 255, 130, 0.85); }
+    .mu-skill.auto::after {
+      content: "AUTO"; position: absolute; left: 0; right: 0; top: 4%; text-align: center; font: bold 9px sans-serif;
+      color: #b6ffbd; text-shadow: 0 0 3px #000; pointer-events: none;
+    }
+    #mu-attack {
+      position: fixed; z-index: 20; right: calc(12px + env(safe-area-inset-right)); bottom: 14px;
+      width: 19vmin; height: 19vmin; min-width: 72px; min-height: 72px; max-width: 108px; max-height: 108px;
+      border-radius: 50%; border: 3px solid rgba(255, 190, 100, 0.75); background: rgba(90, 25, 10, 0.6);
+      color: #ffe6b0; font: bold 13px sans-serif; padding: 0; overflow: hidden; touch-action: none;
+    }
+    #mu-attack.active { background: rgba(200, 80, 30, 0.8); transform: scale(0.95); }
+    #mu-attack.has-icon .mu-attack-text { display: none; }
+    #mu-skill-name {
+      position: fixed; z-index: 21; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + min(max(19vmin, 72px), 108px) + 52px);
+      max-width: 40vw; padding: 3px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: #ffe6b0;
+      font: bold 12px sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+      opacity: 0; transition: opacity 0.3s;
+    }
+    #mu-skill-name.shown { opacity: 1; }
+    /* Potions (Q W E R) and the MU Helper in a row of round buttons at the top right, as the example client has them. */
+    #mu-top-actions {
+      position: fixed; z-index: 21; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+      display: flex; gap: 7px;
+    }
+    .mu-round {
+      box-sizing: border-box; width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 999px;
+      color: #f1d49a; border: 2px solid rgba(187, 130, 70, 0.78); touch-action: none; font: 900 19px/1 "Trebuchet MS", sans-serif;
+      text-shadow: 0 2px 3px #000; -webkit-appearance: none; appearance: none;
+      background: radial-gradient(circle at 38% 28%, rgba(255, 226, 156, 0.18), transparent 23%),
+        linear-gradient(145deg, rgba(27, 19, 15, 0.88), rgba(4, 4, 4, 0.92));
+      box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.68), 0 7px 14px rgba(0, 0, 0, 0.52);
+    }
+    .mu-round.pressed { transform: scale(0.94); border-color: rgba(255, 205, 112, 0.95); color: #fff0bf; }
+    .mu-round.potion-hp { border-color: rgba(236, 104, 91, 0.8); color: #ffb3a6; }
+    .mu-round.potion-mp { border-color: rgba(91, 157, 238, 0.8); color: #a9d4ff; }
+    .mu-round.potion-e { border-color: rgba(120, 200, 120, 0.8); color: #bdf0b5; }
+    .mu-round.potion-sd { border-color: rgba(190, 113, 232, 0.8); color: #e2bbff; }
+    .mu-round.helper { font-size: 12px; letter-spacing: 0.04em; }
+    @media (max-height: 380px) { .mu-round { width: 40px; height: 40px; font-size: 16px; } }
+    .mu-top {
+      position: fixed; z-index: 21; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); display: flex; gap: 6px;
+    }
+    /* The button that opens the skill panel, beside the attack button. */
+    #mu-skill-config {
+      position: fixed; z-index: 20; right: calc(12px + env(safe-area-inset-right) + (min(max(19vmin, 72px), 108px) - 36px) / 2);
+      bottom: calc(14px + min(max(19vmin, 72px), 108px) + 8px); width: 36px; height: 36px; font-size: 17px;
+    }
+    /* The skill panel: every skill the hero has; a tap puts it on the screen or takes it off. */
+    #mu-skill-panel {
+      position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.55); padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+    }
+    body.mu-skill-panel-open #mu-skill-panel { display: flex; }
+    #mu-skill-panel .mu-panel {
+      width: min(560px, 94vw); max-height: 92vh; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
+      border-radius: 10px; border: 1px solid #c9a55a; background: rgba(18, 13, 6, 0.96); color: #e8d6a8; font: 13px sans-serif;
+      box-shadow: 0 0 18px rgba(0, 0, 0, 0.7);
+    }
+    #mu-skill-panel header { display: flex; align-items: center; gap: 8px; }
+    #mu-skill-panel header strong { flex: 1; font: bold 16px serif; color: #f2cf7a; letter-spacing: 1px; }
+    #mu-skill-panel .mu-panel-hint { color: #c9b892; font-size: 12px; }
+    #mu-skill-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 7px; overflow-y: auto;
+      -webkit-overflow-scrolling: touch; padding: 2px;
+    }
+    .mu-skill-card {
+      position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px 6px;
+      border-radius: 7px; border: 1px solid #5d4720; background: #1c150b; color: #e8d6a8; font: 11px/1.15 sans-serif;
+      touch-action: manipulation;
+    }
+    .mu-skill-card .mu-icon { position: relative; background-repeat: no-repeat; border-radius: 3px; }
+    .mu-skill-card .mu-card-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mu-skill-card.on { border-color: #ffd27a; background: #3a2a10; box-shadow: 0 0 8px rgba(255, 200, 90, 0.45); }
+    .mu-skill-card .mu-card-order {
+      position: absolute; right: 4px; top: 3px; min-width: 16px; height: 16px; border-radius: 8px; display: none;
+      background: #c9a55a; color: #1c150b; font: bold 11px/16px sans-serif; text-align: center;
+    }
+    .mu-skill-card.on .mu-card-order { display: block; }
+    #mu-skill-panel .mu-panel-empty { color: #c9b892; text-align: center; padding: 18px 6px; }
+    .mu-top .mu-key { width: 40px; height: 40px; min-width: 40px; min-height: 40px; border-radius: 8px; font-size: 18px; }
+    #mu-menu {
+      position: fixed; z-index: 30; top: calc(56px + env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left));
+      display: none; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px; max-height: 75vh; overflow: auto;
+      background: rgba(12, 9, 4, 0.92); border: 1px solid #6f5527; border-radius: 8px;
+    }
+    #mu-menu.open { display: grid; }
+    #mu-menu button {
+      background: #241b10; border: 1px solid #6f5527; color: #ffe0a0; font: 13px sans-serif; padding: 9px 8px; border-radius: 4px; min-width: 92px;
+    }
+    #mu-osk {
+      position: fixed; z-index: 35; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%);
+      width: min(520px, 70vw); font: 16px sans-serif; padding: 8px 10px; border-radius: 6px; display: none;
+      border: 1px solid #c9a55a; background: rgba(10, 8, 4, 0.9); color: #ffe6b0;
+    }
+    body.mu-typing #mu-osk { display: block; }
+    body.mu-login-open #mu-osk { display: none; }
+
+    /* Login form (phone) */
+    #mu-login {
+      position: fixed; z-index: 36; inset: 0; display: none; align-items: flex-start; justify-content: center;
+      padding: calc(10px + env(safe-area-inset-top)) 12px 12px; background: rgba(0, 0, 0, 0.55); overflow: auto;
+    }
+    body.mu-login-open #mu-login { display: flex; }
+    #mu-login form {
+      width: min(360px, 92vw); display: grid; gap: 8px; padding: 14px 16px; border-radius: 8px;
+      background: rgba(18, 13, 6, 0.95); border: 1px solid #c9a55a; color: #e8d6a8; font: 14px sans-serif;
+      box-shadow: 0 0 18px rgba(0, 0, 0, 0.7);
+    }
+    #mu-login .mu-login-title { font: bold 18px serif; letter-spacing: 2px; color: #f2cf7a; text-align: center; }
+    #mu-login label { display: grid; gap: 3px; font-size: 12px; color: #c9b892; }
+    #mu-login input {
+      font: 16px sans-serif; padding: 9px 10px; border-radius: 5px; border: 1px solid #6f5527;
+      background: #0b0803; color: #ffe6b0; -webkit-user-select: text; user-select: text;
+    }
+    #mu-login input:focus { outline: none; border-color: #f2cf7a; }
+    #mu-login .mu-login-actions { display: flex; gap: 8px; }
+    #mu-login .mu-login-actions .mu-button { flex: 1; }
+    #mu-login-submit { background: #6a4a17; }
+    #mu-login-status { min-height: 1.2em; font-size: 12px; color: #ff9b80; text-align: center; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+  <div id="mu-loader">
+    <div class="mu-loader-box">
+      <div class="mu-loader-title">MU ONLINE</div>
+      <div id="mu-loader-phase">Preparando…</div>
+      <div class="mu-loader-bar"><div id="mu-loader-fill"></div></div>
+      <div id="mu-loader-small"></div>
+      <button type="button" class="mu-button" id="mu-loader-skip">Jugar ya</button>
+      <button type="button" class="mu-button" id="mu-loader-previous">Copiar log del intento anterior</button>
+      <pre id="mu-loader-log"></pre>
+      <div id="mu-loader-actions">
+        <button type="button" class="mu-button" id="mu-loader-retry">Reintentar</button>
+        <button type="button" class="mu-button" id="mu-loader-clear">Limpiar caché y recargar</button>
+        <button type="button" class="mu-button" id="mu-loader-copy">Copiar log</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="mu-rotate"><div><span class="mu-rotate-icon">📱</span>Gira el teléfono en horizontal para jugar</div></div>
+
+  <div id="mu-touch">
+    <div class="mu-pad mu-hide-typing" id="mu-pad"><div class="mu-pad-knob" id="mu-pad-knob"></div></div>
+
+    <div id="mu-top-actions" class="mu-hide-typing">
+      <button class="mu-round potion-hp" data-key="Q" title="Poción (Q)">Q</button>
+      <button class="mu-round potion-mp" data-key="W" title="Poción (W)">W</button>
+      <button class="mu-round potion-e" data-key="E" title="Poción (E)">E</button>
+      <button class="mu-round potion-sd" data-key="R" title="Poción (R)">R</button>
+      <button class="mu-round helper" data-key="Home" title="MU Helper">AUTO</button>
+    </div>
+    <div class="mu-skills mu-hide-typing" id="mu-skills"></div>
+    <button class="mu-hide-typing" id="mu-attack" title="Atacar (mantén pulsado)"><span class="mu-icon"></span><span class="mu-attack-text">ATACAR</span></button>
+    <div id="mu-skill-name"></div>
+    <button class="mu-round mu-hide-typing" id="mu-skill-config" title="Configurar habilidades">✦</button>
+
+    <div class="mu-top">
+      <button class="mu-key" data-key="Enter" title="Chat">💬</button>
+      <button class="mu-key" data-key="I" title="Inventario">🎒</button>
+      <button class="mu-key" data-key="Tab" title="Minimapa">🗺</button>
+      <button class="mu-key" id="mu-menu-toggle" title="Menú">☰</button>
+    </div>
+    <div id="mu-menu">
+      <button data-key="C">Personaje (C)</button>
+      <button data-key="I">Inventario (I)</button>
+      <button data-key="M">Mover mapa (M)</button>
+      <button data-key="P">Party (P)</button>
+      <button data-key="G">Guild (G)</button>
+      <button data-key="F">Amigos (F)</button>
+      <button data-key="T">Misiones (T)</button>
+      <button data-key="A">Master (A)</button>
+      <button data-key="Z">Config Helper (Z)</button>
+      <button data-key="U">Menú (U)</button>
+      <button data-key="D">Comandos (D)</button>
+      <button data-key="J">Lista cmd (J)</button>
+      <button data-key="6">Habilidad 6</button>
+      <button data-key="7">Habilidad 7</button>
+      <button data-key="8">Habilidad 8</button>
+      <button data-key="9">Habilidad 9</button>
+      <button data-key="0">Habilidad 0</button>
+      <button data-key="Escape">Cerrar (Esc)</button>
+      <button id="mu-fullscreen">Pantalla completa</button>
+      <button id="mu-clear-cache">Limpiar caché</button>
+    </div>
+    <input id="mu-osk" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+           enterkeyhint="send" placeholder="Escribe y pulsa Enviar">
+  </div>
+
+  <div id="mu-skill-panel">
+    <div class="mu-panel">
+      <header>
+        <strong>HABILIDADES</strong>
+        <button type="button" class="mu-button" id="mu-skill-panel-close">Listo</button>
+      </header>
+      <div class="mu-panel-hint">Toca una habilidad para ponerla en la pantalla o quitarla (hasta 6), en el orden en que las eliges.</div>
+      <div id="mu-skill-grid"></div>
+    </div>
+  </div>
+
+  <div id="mu-login">
+    <form id="mu-login-form" autocomplete="on" novalidate>
+      <div class="mu-login-title">MU ONLINE</div>
+      <label>Cuenta
+        <input id="mu-login-user" name="username" type="text" autocomplete="username" autocapitalize="off"
+               autocorrect="off" spellcheck="false" enterkeyhint="next" maxlength="10" required>
+      </label>
+      <label>Contraseña
+        <input id="mu-login-pass" name="password" type="password" autocomplete="current-password"
+               enterkeyhint="go" maxlength="20" required>
+      </label>
+      <div id="mu-login-status"></div>
+      <div class="mu-login-actions">
+        <button type="button" class="mu-button" id="mu-login-back">Volver</button>
+        <button type="submit" class="mu-button" id="mu-login-submit">Entrar</button>
+      </div>
+    </form>
+  </div>
+
+  <pre id="log"></pre>
+  <button type="button" id="mu-copy-log">Copiar log</button>
+  <script>
+    "use strict";
+    const params = new URLSearchParams(location.search);
+    const canvas = document.getElementById("canvas");
+
+    // A phone or a tablet: what the browser says it is (Chromium's client hints, else its user agent, with iPadOS that
+    // poses as a Mac told by its touch points), or any device that is driven by touch alone.
+    function detectMobile() {
+      if (navigator.userAgentData && navigator.userAgentData.mobile) return true;
+      if (/Android|iPhone|iPad|iPod|Mobile|Silk|Kindle|Opera Mini|IEMobile/i.test(navigator.userAgent)) return true;
+      if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) return true;
+      return navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
+    }
+    const isMobile = detectMobile();
+
+    // ---- Loader ---------------------------------------------------------------------------------------------------
+    const loader = {
+      root: document.getElementById("mu-loader"),
+      phase: document.getElementById("mu-loader-phase"),
+      fill: document.getElementById("mu-loader-fill"),
+      small: document.getElementById("mu-loader-small"),
+      actions: document.getElementById("mu-loader-actions"),
+      log: document.getElementById("mu-loader-log"),
+      failed: false,
+      show(phase, fraction, small) {
+        this.root.classList.remove("hidden");
+        if (phase !== undefined) this.phase.textContent = phase;
+        if (fraction !== undefined && fraction !== null) this.fill.style.width = Math.round(100 * Math.min(1, Math.max(0, fraction))) + "%";
+        this.small.textContent = small || "";
+      },
+      fail(message, detail) {
+        if (this.failed) return;
+        this.failed = true;
+        this.show("No pudimos iniciar el juego", null, message + (detail ? " — " + String(detail).slice(0, 200) : ""));
+        this.actions.classList.add("shown");
+        // The game's last words, so that a failure on a phone without developer tools can be told.
+        const tail = logLines.slice(-kFailLogLines).join(String.fromCharCode(10));
+        if (tail) {
+          this.log.textContent = tail;
+          this.log.classList.add("shown");
+        }
+      },
+      hide() { this.root.classList.add("hidden"); },
+    };
+    document.getElementById("mu-loader-retry").onclick = () => location.reload();
+    document.getElementById("mu-loader-clear").onclick = () => clearContentCache().then(() => location.reload());
+
+    // The game's log on the page, with ?log in the address: for a browser without developer tools at hand.
+    const logPanel = document.getElementById("log");
+    const logLines = [];
+    const kFailLogLines = 12;
+    if (params.has("log")) logPanel.style.display = "block";
+    // The start's log is kept in the browser line by line until the game shows its login: a start that freezes the page
+    // (no button works then) leaves it for the next visit to copy.
+    const startLogKey = "mu-start-log";
+    let startDone = false;
+    const previousStartLog = (() => {
+      try {
+        return localStorage.getItem(startLogKey) || "";
+      } catch (error) {
+        return "";
+      }
+    })();
+    function saveStartLog() {
+      try {
+        if (startDone) localStorage.removeItem(startLogKey);
+        else localStorage.setItem(startLogKey, logLines.join(String.fromCharCode(10)));
+      } catch (error) {
+        // No room: not kept.
+      }
+    }
+    function logLine(text) {
+      logLines.push(text);
+      if (!startDone) saveStartLog();
+      if (logLines.length > 300) logLines.shift();
+      if (logPanel.style.display === "block") {
+        logPanel.textContent = logLines.join(String.fromCharCode(10));
+        logPanel.scrollTop = logPanel.scrollHeight;
+      }
+    }
+    window.addEventListener("error", (event) => logLine("error: " + event.message));
+
+    // The whole log (all of it the page keeps) to the clipboard, to paste in a message; the button says how it went.
+    async function copyLog(button, text) {
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch (error) {
+        // Older browsers: copy through a selected text field.
+        const field = document.createElement("textarea");
+        field.value = text;
+        document.body.appendChild(field);
+        field.select();
+        copied = document.execCommand("copy");
+        field.remove();
+      }
+      const label = button.textContent;
+      button.textContent = copied ? "Copiado ✓" : "No se pudo copiar";
+      setTimeout(() => { button.textContent = label; }, kCopiedLabelMs);
+    }
+    const kCopiedLabelMs = 2000;
+    for (const id of ["mu-copy-log", "mu-loader-copy"]) {
+      const button = document.getElementById(id);
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        copyLog(button, logLines.join(String.fromCharCode(10)));
+      });
+    }
+    if (params.has("log")) document.body.classList.add("mu-log-shown");
+    if (previousStartLog) {
+      const previous = document.getElementById("mu-loader-previous");
+      previous.classList.add("shown");
+      previous.addEventListener("click", () => copyLog(previous, previousStartLog));
+    }
+    window.addEventListener("unhandledrejection", (event) => logLine("unhandled: " + event.reason));
+
+    // The WebGPU features the game's renderer cannot do without (Render/Renderer/Adapters/GpuDeviceWebGpu.cpp,
+    // kRequiredFeatures): asked of the browser before the download, so that a device without them is told at once.
+    const kRequiredGpuFeatures = ["depth-clip-control", "indirect-first-instance"];
+    async function missingBrowserFeature() {
+      if (!window.crossOriginIsolated) return "Esta página debe servirse con aislamiento de origen (cabeceras COOP/COEP).";
+      if (!navigator.gpu) return "Este navegador no tiene WebGPU. Usa un Chrome, Edge, Safari o Firefox actual.";
+      let adapter = null;
+      try {
+        adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+      } catch (error) {
+        // Told below.
+      }
+      if (!adapter) return "WebGPU está desactivado o la GPU de este dispositivo no lo admite.";
+      const missing = kRequiredGpuFeatures.filter((feature) => !adapter.features.has(feature));
+      if (missing.length > 0) return "La GPU de este dispositivo no admite lo que el juego necesita (" + missing.join(", ") + ").";
+      return null;
+    }
+
+    // ---- Content cache ----------------------------------------------------------------------------------------------
+    // Every content file the page downloads is kept in Cache Storage, under a name that changes with the content's
+    // manifest (sizes and paths): a new build with other files starts a new cache and drops the old ones. Without Cache
+    // Storage (an insecure origin, a full disk) files come from the network as before.
+    const cachePrefix = "mu-content-";
+    let contentCachePromise = null;
+    let currentCacheName = "";
+    let contentManifestText = "";
+    function hashText(text) {
+      let hash = 2166136261;
+      for (let index = 0; index < text.length; ++index) {
+        hash ^= text.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+      }
+      return (hash >>> 0).toString(16);
+    }
+    function openContentCache() {
+      if (contentCachePromise) return contentCachePromise;
+      contentCachePromise = (async () => {
+        if (!("caches" in window) || params.get("cache") === "0") return null;
+        try {
+          const response = await fetch("content-manifest.txt", { cache: "no-cache" });
+          if (!response.ok) return null;
+          contentManifestText = await response.text();
+          const name = cachePrefix + hashText(contentManifestText);
+          currentCacheName = name;
+          for (const key of await caches.keys()) {
+            if (key.startsWith(cachePrefix) && key !== name) caches.delete(key);
+          }
+          return await caches.open(name);
+        } catch (error) {
+          return null;
+        }
+      })();
+      return contentCachePromise;
+    }
+    async function clearContentCache() {
+      try {
+        for (const key of await caches.keys()) {
+          if (key.startsWith(cachePrefix)) await caches.delete(key);
+        }
+      } catch (error) {
+        // Nothing to clear.
+      }
+    }
+    // A content file's bytes, from the cache or the network (then cached); null when it can't be had.
+    async function fetchContent(path, options) {
+      const cache = await openContentCache();
+      if (cache) {
+        try {
+          const cached = await cache.match(path);
+          if (cached) return new Uint8Array(await cached.arrayBuffer());
+        } catch (error) {
+          // Read it from the network.
+        }
+      }
+      const response = await fetch(path, options);
+      if (!response.ok) return null;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (cache) {
+        cache.put(path, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } })).catch(() => {});
+      }
+      return bytes;
+    }
+
+    // The files the game read one by one (no pack brought them) are kept too, and their paths remembered, so the next
+    // visit downloads them with the start's files, from the cache.
+    const extraKey = "mu-content-extra";
+    const kExtraLimit = 4000;
+    const kExtraMaxBytes = 8 * 1048576;
+    let extraPaths = new Set();
+    let extraSaveTimer = 0;
+    async function loadExtraPaths() {
+      const cache = await openContentCache();
+      try {
+        const saved = JSON.parse(localStorage.getItem(extraKey) || "{}");
+        if (cache && saved.cache === currentCacheName && Array.isArray(saved.paths)) extraPaths = new Set(saved.paths);
+      } catch (error) {
+        // Start a new list.
+      }
+      return [...extraPaths];
+    }
+    function noteRead(path, bytes) {
+      if (!currentCacheName || extraPaths.has(path) || extraPaths.size >= kExtraLimit || bytes.length > kExtraMaxBytes) return;
+      extraPaths.add(path);
+      openContentCache().then((cache) => {
+        if (cache) cache.put(path, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } })).catch(() => {});
+      });
+      clearTimeout(extraSaveTimer);
+      extraSaveTimer = setTimeout(() => {
+        try {
+          localStorage.setItem(extraKey, JSON.stringify({ cache: currentCacheName, paths: [...extraPaths] }));
+        } catch (error) {
+          // No room: the list is not kept.
+        }
+      }, 2000);
+    }
+
+    // ---- Content packs ----------------------------------------------------------------------------------------------
+    // The files of the start and of each map, as one compressed file per pack (scripts/web_content_packs.py): one
+    // request instead of hundreds, each of which costs a round trip to the server whatever its size. content-packs.json
+    // names each pack's chunks; a pack is kept in the content cache whole, by its url, which changes with its files.
+    // Without the index, or for a chunk that fails, the files come one by one as before.
+    const kPackMagic = 0x4b50554d; // "MUPK", little endian.
+    let contentPacksPromise = null;
+    function loadContentPacks() {
+      if (contentPacksPromise) return contentPacksPromise;
+      contentPacksPromise = (async () => {
+        if (typeof DecompressionStream === "undefined" || params.get("packs") === "0") return {};
+        try {
+          const response = await fetch("content-packs.json", { cache: "no-cache" });
+          return response.ok ? ((await response.json()).packs || {}) : {};
+        } catch (error) {
+          return {};
+        }
+      })();
+      return contentPacksPromise;
+    }
+    // A response's body, with onBytes(count) as each piece arrives.
+    async function readBody(response, onBytes) {
+      if (!response.body || !onBytes) return new Uint8Array(await response.arrayBuffer());
+      const reader = response.body.getReader();
+      const pieces = [];
+      let length = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pieces.push(value);
+        length += value.length;
+        onBytes(value.length);
+      }
+      const body = new Uint8Array(length);
+      let offset = 0;
+      for (const piece of pieces) {
+        body.set(piece, offset);
+        offset += piece.length;
+      }
+      return body;
+    }
+    // A chunk's compressed bytes, from the cache or the network (then cached); null when it can't be had. A chunk
+    // already on its way (the background download's) is waited for, not asked twice.
+    const kPacksFolder = "packs/";
+    const packChunkFetches = new Map();
+    function fetchPackChunk(url, onBytes) {
+      let pending = packChunkFetches.get(url);
+      if (!pending) {
+        pending = fetchPackChunkOnce(url, onBytes).finally(() => packChunkFetches.delete(url));
+        packChunkFetches.set(url, pending);
+      }
+      return pending;
+    }
+    async function fetchPackChunkOnce(url, onBytes) {
+      const cache = await openContentCache();
+      if (cache) {
+        try {
+          const cached = await cache.match(url);
+          if (cached) {
+            const bytes = new Uint8Array(await cached.arrayBuffer());
+            if (onBytes) onBytes(bytes.length);
+            return bytes;
+          }
+        } catch (error) {
+          // Read it from the network.
+        }
+      }
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      const bytes = await readBody(response, onBytes);
+      if (cache) {
+        cache.put(url, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } })).catch(() => {});
+      }
+      return bytes;
+    }
+    // The files of a chunk's compressed bytes: [[path, Uint8Array], ...].
+    async function unpackChunk(compressed) {
+      const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+      const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+      const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+      if (raw.length < 8 || view.getUint32(0, true) !== kPackMagic) throw new Error("not a content pack");
+      const headerLength = view.getUint32(4, true);
+      const header = JSON.parse(new TextDecoder().decode(raw.subarray(8, 8 + headerLength)));
+      const files = [];
+      let offset = 8 + headerLength;
+      for (const [path, size] of header) {
+        files.push([path, raw.subarray(offset, offset + size)]);
+        offset += size;
+      }
+      return files;
+    }
+    // The files of pack `name`, its chunks downloaded at once, with onProgress(fraction of its bytes); null for a pack
+    // the index doesn't name. A chunk that fails leaves its files out: the caller fetches those one by one.
+    async function fetchPack(name, onProgress) {
+      const chunks = (await loadContentPacks())[name];
+      if (!Array.isArray(chunks) || chunks.length === 0) return null;
+      const total = chunks.reduce((sum, chunk) => sum + (chunk.bytes || 0), 0);
+      let arrived = 0;
+      const onBytes = onProgress ? (count) => { arrived += count; onProgress(Math.min(1, arrived / Math.max(1, total))); } : null;
+      const unpacked = await Promise.all(chunks.map(async (chunk) => {
+        try {
+          const compressed = await fetchPackChunk(chunk.url, onBytes);
+          return compressed ? await unpackChunk(compressed) : [];
+        } catch (error) {
+          console.warn("Content: pack " + chunk.url + " failed", error);
+          return [];
+        }
+      }));
+      return unpacked.flat();
+    }
+
+    // ---- Module -----------------------------------------------------------------------------------------------------
+    var Module = {
+      canvas,
+      print: (text) => { console.log(text); logLine(text); },
+      printErr: (text) => { console.error(text); logLine(text); },
+      setStatus: (text) => { if (text) loader.show(undefined, undefined, text); },
+      monitorRunDependencies: () => {},
+      onRuntimeInitialized: () => { runtimeReady = true; waitForFirstScene(); },
+      onAbort: (what) => loader.fail("El juego se detuvo.", what),
+      onExit: (code) => loader.fail("El juego se cerró (código " + code + ").", null),
+      muFetchContent: fetchContent,
+      muFetchPack: fetchPack,
+      muNoteRead: noteRead,
+    };
+    // The relay the network goes through (Network/Web): /relay/ on this host unless ?relay= names another.
+    if (params.get("relay")) Module.muRelay = params.get("relay");
+
+    // The game reads its files one at a time and waits for each (Core/Content/Adapters/ContentSourceHttp.cpp). So the
+    // page first downloads the files the game needs up to the login screen (content-preload.txt), many at once, and
+    // hands them to the game as it starts (Module.muPreloaded).
+    async function preloadContent() {
+      let list = [];
+      try {
+        const response = await fetch("content-preload.txt", { cache: "no-cache" });
+        if (response.ok) list = (await response.text()).split("\n").map((line) => line.trim()).filter(Boolean);
+      } catch (error) {
+        // The game reads them itself.
+      }
+      const listed = new Set(list);
+      Module.muPreloaded = new Map();
+      // The start's files come as the shared pack, a few large files at once; what it does not hold, one by one.
+      const shared = await fetchPack("shared", (fraction) => loader.show("Descargando el juego", fraction,
+        Math.round(fraction * 100) + " %"));
+      if (shared) {
+        for (const [path, data] of shared) {
+          if (listed.has(path)) Module.muPreloaded.set(path, data);
+        }
+        list = list.filter((path) => !Module.muPreloaded.has(path));
+      }
+      for (const path of await loadExtraPaths()) {
+        if (!listed.has(path)) list.push(path);
+      }
+      // The remembered files go into the game's memory at its start: at most this much of them, less on a phone.
+      const extraBudget = (isMobile ? 96 : 384) * 1048576;
+      let extraBytes = 0;
+      const parallel = 24;
+      let next = 0;
+      let done = 0;
+      let bytes = 0;
+      const progress = () => loader.show("Descargando el juego", done / Math.max(1, list.length),
+        done + " / " + list.length + " archivos · " + (bytes / 1048576).toFixed(1) + " MB");
+      async function worker() {
+        while (next < list.length) {
+          const path = list[next++];
+          try {
+            // The path as the game asks for it, so that the read finds it.
+            const extra = !listed.has(path);
+            const data = await fetchContent(path);
+            if (data && extra && extraBytes + data.length > extraBudget) {
+              // Over the budget: the game reads it itself.
+            } else if (data) {
+              if (extra) extraBytes += data.length;
+              Module.muPreloaded.set(path, data);
+              bytes += data.length;
+            }
+          } catch (error) {
+            // The game reads it again itself.
+          }
+          ++done;
+          if (done % 20 === 0) progress();
+        }
+      }
+      if (list.length > 0) {
+        progress();
+        await Promise.all(Array.from({ length: parallel }, worker));
+      }
+    }
+
+    // ---- The whole game before the start -----------------------------------------------------------------------------
+    // On a computer the page downloads every map's pack, the monsters' and the music's, into the content cache before
+    // the game starts, so that a map change or a new track reads from the device instead of the network. A later visit finds them there and
+    // only checks. "Jugar ya" starts the game without waiting: what is left then downloads in the background while
+    // the game plays (prefetchOtherContent). Off on a phone (?full=1 turns it on), with ?full=0, and when the browser's
+    // storage has no room for it. The packs go to the cache only, not into the game's memory.
+    const kFullParallel = 4;
+    const kFullWaitText = "Esto solo pasa la primera vez: luego entrarás al instante y sin esperas entre mapas";
+    const kFullKeepFreeBytes = 256 * 1048576;
+    // The towns most players go to first, so that what "Jugar ya" leaves behind is the least visited.
+    const kFullFirstMaps = ["map0", "map2", "map3", "map51", "map1", "map4", "map7", "map8", "map10"];
+    // These packs are kept file by file, by each file's path, as the game asks for a monster's files and a track one by
+    // one (Module.muFetchContent); a pack's url is cached last, as the mark that it was.
+    const kPacksKeptByFile = ["monsters", "audio"];
+    async function cachePackByFile(cache, url) {
+      const response = await fetch(url);
+      if (!response.ok) return 0;
+      const compressed = new Uint8Array(await response.arrayBuffer());
+      for (const [path, bytes] of await unpackChunk(compressed)) {
+        await cache.put(path, new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } }));
+      }
+      await cache.put(url, new Response(compressed, { headers: { "Content-Type": "application/octet-stream" } }));
+      return compressed.length;
+    }
+    async function downloadWholeGame() {
+      try {
+        const wanted = params.get("full");
+        if (wanted === "0" || (isMobile && wanted !== "1")) return;
+        const cache = await openContentCache();
+        if (!cache) return;
+        const order = (name) => { const index = kFullFirstMaps.indexOf(name); return index < 0 ? kFullFirstMaps.length : index; };
+        const chunks = [];
+        const seen = new Set();
+        const packs = await loadContentPacks();
+        for (const name of Object.keys(packs).filter((name) => name !== "shared").sort((a, b) => order(a) - order(b))) {
+          for (const chunk of packs[name]) {
+            if (seen.has(chunk.url)) continue;
+            seen.add(chunk.url);
+            if (!(await cache.match(chunk.url))) chunks.push({ name, url: chunk.url, bytes: chunk.bytes || 0 });
+          }
+        }
+        if (chunks.length === 0) return;
+        const needed = chunks.reduce((sum, chunk) => sum + chunk.bytes, 0);
+        if (navigator.storage && navigator.storage.estimate) {
+          const { usage, quota } = await navigator.storage.estimate();
+          if (quota && quota - usage < needed + kFullKeepFreeBytes) {
+            console.warn("Content: no room for the whole game (" + (needed / 1048576).toFixed(0) + " MB), maps download when entered");
+            return;
+          }
+        }
+        // Asked so that the browser does not drop the downloads when it needs room; it may say no.
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+        let skipped = false;
+        const skip = document.getElementById("mu-loader-skip");
+        let arrived = 0;
+        const progress = () => {
+          const fraction = arrived / Math.max(1, needed);
+          loader.show("Preparando tu aventura… ponte cómodo", fraction, kFullWaitText + " · " + Math.floor(100 * fraction) + " %");
+        };
+        progress();
+        let next = 0;
+        async function worker() {
+          while (next < chunks.length && !skipped) {
+            const chunk = chunks[next++];
+            let counted = 0;
+            try {
+              if (kPacksKeptByFile.includes(chunk.name)) {
+                counted = await cachePackByFile(cache, chunk.url);
+                arrived += counted;
+              } else {
+                await fetchPackChunk(chunk.url, (count) => { counted += count; arrived += count; progress(); });
+              }
+            } catch (error) {
+              // The game downloads that map when it enters it.
+            }
+            arrived += Math.max(0, chunk.bytes - counted);
+            progress();
+          }
+        }
+        const workers = Promise.all(Array.from({ length: kFullParallel }, worker));
+        skip.classList.add("shown");
+        await Promise.race([workers, new Promise((resolve) => { skip.onclick = () => { skipped = true; resolve(); }; })]);
+        skip.classList.remove("shown");
+      } catch (error) {
+        console.warn("Content: the whole game's download stopped", error);
+      }
+    }
+
+    // Set when the runtime is up (Module.onRuntimeInitialized). This Emscripten does not put calledRun on Module, so the
+    // page keeps its own flag: checking Module.calledRun failed every start after two minutes, in the middle of a game.
+    let runtimeReady = false;
+    // The build's version (scripts/web_build_version.py), in the urls of Main.js and Main.wasm so that both come from the
+    // same build whatever the browser or a proxy kept: a Main.js of another build fails at its first call. Without the
+    // file, the time: both fresh.
+    async function loadMainVersion() {
+      try {
+        const response = await fetch("main-version.txt", { cache: "no-store" });
+        if (response.ok) return (await response.text()).trim();
+      } catch (error) {
+        // Fetched fresh below.
+      }
+      return String(Date.now());
+    }
+    async function startGame() {
+      loader.show("Iniciando el juego…", 1, "");
+      const version = encodeURIComponent(await loadMainVersion());
+      Module.locateFile = (path, prefix) => prefix + path + "?v=" + version;
+      const script = document.createElement("script");
+      script.src = "Main.js?v=" + version;
+      script.onerror = () => loader.fail("No se pudo descargar el cliente (Main.js).");
+      document.body.appendChild(script);
+      // A start that never reaches the game: offer a retry instead of a black page.
+      setTimeout(() => { if (!runtimeReady) loader.fail("La carga está tardando demasiado."); }, 120000);
+    }
+
+    // The loader stays until the game shows its login (or a later scene): the game's start, before it draws anything,
+    // must not look like a black page. One that does not get there, or ends, shows why.
+    const kLoginScene = 2;
+    const kSceneWaitMs = 90000;
+    const kScenePollMs = 250;
+    const kStartLineChars = 140;
+    function waitForFirstScene() {
+      loader.show("Iniciando el juego…", 1, "");
+      const started = performance.now();
+      const timer = setInterval(() => {
+        const scene = Module._mu_web_scene ? Module._mu_web_scene() : -1;
+        if (!loader.failed && scene < kLoginScene) {
+          // What the game is doing, so that a start that takes long, or stops, says where.
+          const seconds = Math.round((performance.now() - started) / 1000);
+          const last = logLines.length > 0 ? logLines[logLines.length - 1].replace(/^(\[[^\]]*\] )+/, "") : "";
+          loader.show("Iniciando el juego… " + seconds + " s", 1, last.slice(0, kStartLineChars));
+        }
+        if (loader.failed) {
+          clearInterval(timer);
+        } else if (scene >= kLoginScene) {
+          clearInterval(timer);
+          startDone = true;
+          saveStartLog();
+          loader.hide();
+          prefetchWhenInGame();
+        } else if (performance.now() - started > kSceneWaitMs) {
+          clearInterval(timer);
+          loader.fail("El juego no termina de arrancar.");
+        }
+      }, kScenePollMs);
+    }
+
+    // ---- Background download of the other maps ---------------------------------------------------------------------
+    // Once the player is in a map, the page downloads every other map's pack (and then the monsters' files) into the
+    // content cache, a few at a time. The game still asks for a map's pack when it enters it (ContentPacksHttp.cpp),
+    // and its files then come from the cache instead of the network. Nothing goes into the game's memory here. Off on
+    // a phone (?prefetch=1 turns it on) and with ?prefetch=0.
+    const kPrefetchMainScene = 5;
+    const kPrefetchPollMs = 2000;
+    const kPrefetchStartDelayMs = 5000;
+    const kPrefetchParallel = 3;
+    const kPrefetchYieldMs = 1000;
+    const kPrefetchQuotaCheckEvery = 100;
+    const kPrefetchKeepFreeBytes = 512 * 1048576;
+    // The towns most players go to first, then every other map by number.
+    const kPrefetchFirstMaps = [0, 2, 3, 51, 1, 4, 7, 8, 10];
+    let prefetchStarted = false;
+    function prefetchWhenInGame() {
+      const wanted = params.get("prefetch");
+      if (wanted === "0" || (isMobile && wanted !== "1")) return;
+      const timer = setInterval(() => {
+        const scene = Module._mu_web_scene ? Module._mu_web_scene() : -1;
+        if (scene !== kPrefetchMainScene || prefetchStarted) return;
+        clearInterval(timer);
+        prefetchStarted = true;
+        setTimeout(() => prefetchOtherContent().catch((error) => console.warn("Content: background download stopped", error)),
+          kPrefetchStartDelayMs);
+      }, kPrefetchPollMs);
+    }
+    // The game's own pack downloads go first: wait while one is running.
+    async function prefetchYield() {
+      while (Module.muPacks && Module.muPacks.size > 0) {
+        await new Promise((resolve) => setTimeout(resolve, kPrefetchYieldMs));
+      }
+    }
+    async function prefetchHasRoom() {
+      try {
+        if (!navigator.storage || !navigator.storage.estimate) return true;
+        const { usage, quota } = await navigator.storage.estimate();
+        return !quota || quota - usage > kPrefetchKeepFreeBytes;
+      } catch (error) {
+        return true;
+      }
+    }
+    async function prefetchList(cache, path) {
+      if (!path) return null;
+      try {
+        const bytes = await fetchContent(path);
+        if (!bytes) return null;
+        return JSON.parse(new TextDecoder().decode(bytes));
+      } catch (error) {
+        return null;
+      }
+    }
+    async function prefetchOtherContent() {
+      const cache = await openContentCache();
+      if (!cache || !contentManifestText) return;
+      // The manifest's path for a listed path, which the lists may spell in another case.
+      const byLowerCase = new Map();
+      const mapNumbers = [];
+      for (const line of contentManifestText.split("\n")) {
+        const tab = line.indexOf("\t");
+        if (tab < 0) continue;
+        const path = line.slice(tab + 1).trim();
+        byLowerCase.set(path.toLowerCase(), path);
+        const map = /^Data\/Maps\/Files\/Map(\d+)\.json$/i.exec(path);
+        if (map) mapNumbers.push(Number(map[1]));
+      }
+      const order = kPrefetchFirstMaps.filter((number) => mapNumbers.includes(number))
+        .concat(mapNumbers.filter((number) => !kPrefetchFirstMaps.includes(number)).sort((a, b) => a - b));
+      const queue = [];
+      const queued = new Set();
+      const add = (listed) => {
+        const path = byLowerCase.get(String(listed).toLowerCase());
+        if (path && !queued.has(path)) {
+          queued.add(path);
+          queue.push(path);
+        }
+      };
+      // A map with a pack is fetched as its pack, which the game's request for the map then finds in the cache.
+      const packs = await loadContentPacks();
+      for (const number of order) {
+        const chunks = packs["map" + number];
+        if (Array.isArray(chunks) && chunks.length > 0) {
+          for (const chunk of chunks) {
+            if (!queued.has(chunk.url)) {
+              queued.add(chunk.url);
+              queue.push(chunk.url);
+            }
+          }
+          continue;
+        }
+        const list = await prefetchList(cache, byLowerCase.get(("Data/Maps/Files/Map" + number + ".json").toLowerCase()));
+        if (list && Array.isArray(list.files)) list.files.forEach(add);
+      }
+      const monsters = await prefetchList(cache, byLowerCase.get("data/maps/files/monsters.json"));
+      if (monsters) {
+        for (const files of Object.values(monsters)) {
+          if (Array.isArray(files)) files.forEach(add);
+        }
+      }
+      let next = 0;
+      let downloaded = 0;
+      let bytes = 0;
+      let full = false;
+      async function worker() {
+        while (next < queue.length && !full) {
+          const index = next++;
+          const path = queue[index];
+          const isPack = path.startsWith(kPacksFolder);
+          if ((isPack || index % kPrefetchQuotaCheckEvery === 0) && !(await prefetchHasRoom())) {
+            full = true;
+            break;
+          }
+          await prefetchYield();
+          try {
+            if (await cache.match(path)) continue;
+            if (isPack) {
+              // Through fetchPackChunk, so that the game's request for the same map waits for this download.
+              const data = await fetchPackChunk(path);
+              if (data) {
+                ++downloaded;
+                bytes += data.length;
+              }
+              continue;
+            }
+            const response = await fetch(path);
+            if (!response.ok) continue;
+            const data = new Uint8Array(await response.arrayBuffer());
+            await cache.put(path, new Response(data, { headers: { "Content-Type": "application/octet-stream" } }));
+            ++downloaded;
+            bytes += data.length;
+          } catch (error) {
+            // The game downloads it itself when it needs it.
+          }
+        }
+      }
+      console.log("Content: background download of " + queue.length + " map packs and monster files");
+      await Promise.all(Array.from({ length: kPrefetchParallel }, worker));
+      console.log("Content: background download " + (full ? "stopped, the browser's storage is nearly full" : "done") +
+        ", " + downloaded + " files, " + (bytes / 1048576).toFixed(1) + " MB");
+    }
+
+    missingBrowserFeature().then((missing) => {
+      if (missing) {
+        loader.fail(missing);
+      } else {
+        preloadContent().then(downloadWholeGame).then(startGame, (error) => loader.fail("Falló la descarga.", error));
+      }
+    });
+
+    // ---- Touch controls ---------------------------------------------------------------------------------------------
+    if (isMobile) {
+      document.body.classList.add("mu-mobile");
+      installTouchControls();
+    }
+
+    function installTouchControls() {
+      const kMainScene = 5;
+      const kKeyHoldMs = 90;
+
+      // Key events, as a keyboard sends them: SDL reads `code` and `key` of Emscripten's keyboard events.
+      const keySpecs = {
+        Enter: { key: "Enter", code: "Enter", keyCode: 13 },
+        Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+        Tab: { key: "Tab", code: "Tab", keyCode: 9 },
+        Home: { key: "Home", code: "Home", keyCode: 36 },
+        Backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+      };
+      function specOf(name) {
+        if (keySpecs[name]) return keySpecs[name];
+        if (/^[0-9]$/.test(name)) return { key: name, code: "Digit" + name, keyCode: name.charCodeAt(0) };
+        return { key: name.toLowerCase(), code: "Key" + name, keyCode: name.charCodeAt(0) };
+      }
+      function keyEvent(type, spec) {
+        const event = new KeyboardEvent(type, { key: spec.key, code: spec.code, keyCode: spec.keyCode, which: spec.keyCode, bubbles: true, cancelable: true });
+        try { Object.defineProperty(event, "keyCode", { get: () => spec.keyCode }); } catch (error) { /* read-only */ }
+        try { Object.defineProperty(event, "which", { get: () => spec.keyCode }); } catch (error) { /* read-only */ }
+        window.dispatchEvent(event);
+      }
+      function tapKey(name) {
+        const spec = specOf(name);
+        keyEvent("keydown", spec);
+        setTimeout(() => keyEvent("keyup", spec), kKeyHoldMs);
+      }
+      // Characters reach the game's text fields through "keypress" (SDL's text input).
+      function typeCharacter(character) {
+        const code = character.codePointAt(0);
+        const event = new KeyboardEvent("keypress", { key: character, charCode: code, keyCode: code, which: code, bubbles: true, cancelable: true });
+        try { Object.defineProperty(event, "charCode", { get: () => code }); } catch (error) { /* read-only */ }
+        window.dispatchEvent(event);
+      }
+
+      function bridge(name) {
+        const fn = window.Module && Module["_" + name];
+        return typeof fn === "function" ? fn : null;
+      }
+
+      // Buttons that tap a key.
+      document.querySelectorAll("#mu-touch [data-key]").forEach((button) => {
+        button.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          button.classList.add("pressed");
+          tapKey(button.dataset.key);
+          if (button.closest("#mu-menu")) menu.classList.remove("open");
+        });
+        const release = () => button.classList.remove("pressed");
+        button.addEventListener("pointerup", release);
+        button.addEventListener("pointercancel", release);
+        button.addEventListener("pointerleave", release);
+      });
+      const menu = document.getElementById("mu-menu");
+      document.getElementById("mu-menu-toggle").addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        menu.classList.toggle("open");
+      });
+      document.getElementById("mu-fullscreen").addEventListener("click", () => { enterAppMode(); menu.classList.remove("open"); });
+      document.getElementById("mu-clear-cache").addEventListener("click", () => clearContentCache().then(() => location.reload()));
+
+      // Joystick: hands the game the stick's direction on the screen (mu_web_pad_direction); the game walks the hero
+      // that way around what blocks it, and stops it where it stands when the stick is let go.
+      const pad = document.getElementById("mu-pad");
+      const knob = document.getElementById("mu-pad-knob");
+      const kDeadZone = 0.22;
+      let padPointer = null;
+      let padSent = "";
+      function sendPad(x, y) {
+        const key = x + "," + y;
+        if (key === padSent) return;
+        padSent = key;
+        const fn = bridge("mu_web_pad_direction");
+        if (fn) fn(x, y);
+      }
+      function updatePad(event) {
+        const rect = pad.getBoundingClientRect();
+        const radius = rect.width / 2;
+        let dx = (event.clientX - rect.left - radius) / radius;
+        let dy = (event.clientY - rect.top - radius) / radius;
+        const length = Math.hypot(dx, dy);
+        if (length > 1) { dx /= length; dy /= length; }
+        knob.style.transform = "translate(" + (dx * radius * 0.6) + "px," + (dy * radius * 0.6) + "px)";
+        if (length < kDeadZone) sendPad(0, 0);
+        else sendPad(Math.round(dx / length * 1000), Math.round(dy / length * 1000));
+      }
+      pad.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        if (padPointer !== null) return;
+        padPointer = event.pointerId;
+        pad.setPointerCapture(event.pointerId);
+        pad.classList.add("active");
+        updatePad(event);
+      });
+      pad.addEventListener("pointermove", (event) => { if (event.pointerId === padPointer) updatePad(event); });
+      const endPad = (event) => {
+        if (event.pointerId !== padPointer) return;
+        padPointer = null;
+        pad.classList.remove("active");
+        knob.style.transform = "";
+        sendPad(0, 0);
+      };
+      pad.addEventListener("pointerup", endPad);
+      pad.addEventListener("pointercancel", endPad);
+      pad.addEventListener("lostpointercapture", endPad);
+
+      // Skill buttons, as the example client's quick skills: the skills the player put on the screen in the skill panel
+      // (✦), in the order they were chosen, with their icons from the game's own atlases; none until some are chosen. A press picks the skill and holds it: the game casts it on the selected or
+      // the nearest monster while the finger stays down (mu_web_set_skill_held). A press held kAutoHoldMs latches it
+      // (AUTO): it keeps casting after the finger lifts, until any skill button is pressed again. The attack button
+      // holds the current skill, or the plain attack without one.
+      const kSkillButtons = 6;
+      const kAutoHoldMs = 1500;
+      const kIconCellWidth = 20;
+      const kIconCellHeight = 28;
+      const kAtlasFiles = { 1: "newui_skill", 2: "newui_skill2", 3: "newui_skill3", 4: "newui_command", 5: "new_Master_Icon" };
+      const skillsBox = document.getElementById("mu-skills");
+      const attackButton = document.getElementById("mu-attack");
+      const attackIcon = attackButton.querySelector(".mu-icon");
+      const skillName = document.getElementById("mu-skill-name");
+      const skillButtons = [];
+      for (let index = 0; index < kSkillButtons; ++index) {
+        const button = document.createElement("button");
+        button.className = "mu-skill empty";
+        button.innerHTML = '<span class="mu-icon"></span><span class="mu-cd"></span><span class="mu-num"></span>';
+        button.dataset.slot = "-1";
+        skillsBox.appendChild(button);
+        skillButtons.push(button);
+      }
+
+      // The icon atlases, read from the game's content (an OZJ is a JPEG behind a header of its own).
+      const atlases = new Map();
+      let manifestPaths = null;
+      async function contentPath(name) {
+        if (!manifestPaths) {
+          let text = contentManifestText;
+          if (!text) {
+            try { text = await (await fetch("content-manifest.txt", { cache: "no-cache" })).text(); } catch (error) { text = ""; }
+          }
+          manifestPaths = new Map();
+          for (const line of text.split("\n")) {
+            const tab = line.indexOf("\t");
+            if (tab >= 0) {
+              const path = line.slice(tab + 1).trim();
+              manifestPaths.set(path.toLowerCase(), path);
+            }
+          }
+        }
+        for (const extension of [".ozj", ".jpg"]) {
+          const path = manifestPaths.get(("Data/Interface/" + name + extension).toLowerCase());
+          if (path) return path;
+        }
+        return null;
+      }
+      function loadAtlas(id) {
+        if (atlases.has(id)) return atlases.get(id);
+        const promise = (async () => {
+          const path = kAtlasFiles[id] && await contentPath(kAtlasFiles[id]);
+          const bytes = path && await fetchContent(path);
+          if (!bytes) return null;
+          // An OZJ is the JPEG behind a header of 24 bytes (which itself starts as a JPEG does); a plain JPEG starts at 0.
+          const kOzjHeader = 24;
+          const isJpegAt = (at) => bytes[at] === 0xff && bytes[at + 1] === 0xd8 && bytes[at + 2] === 0xff;
+          const start = /\.ozj$/i.test(path) && isJpegAt(kOzjHeader) ? kOzjHeader : 0;
+          const url = URL.createObjectURL(new Blob([bytes.subarray(start)], { type: "image/jpeg" }));
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          return { url, width: image.naturalWidth, height: image.naturalHeight };
+        })().catch(() => null);
+        atlases.set(id, promise);
+        // A failed read is tried again the next time.
+        promise.then((atlas) => { if (!atlas) atlases.delete(id); });
+        return promise;
+      }
+      // Puts the packed icon (mu_web_skill_icon) on an element, scaled to the height it is given.
+      function showIcon(element, packed, height) {
+        if (element.dataset.packed === String(packed) && element.dataset.height === String(height)) return;
+        element.dataset.packed = String(packed);
+        element.dataset.height = String(height);
+        if (packed <= 0) {
+          element.style.backgroundImage = "";
+          return;
+        }
+        const id = Math.floor(packed / 65536);
+        const column = Math.floor(packed / 256) % 256;
+        const row = packed % 256;
+        loadAtlas(id).then((atlas) => {
+          if (element.dataset.packed !== String(packed)) return;
+          if (!atlas) {
+            delete element.dataset.packed;
+            return;
+          }
+          const scale = height / kIconCellHeight;
+          element.style.width = (kIconCellWidth * scale) + "px";
+          element.style.height = height + "px";
+          element.style.backgroundImage = "url(" + atlas.url + ")";
+          element.style.backgroundSize = (atlas.width * scale) + "px " + (atlas.height * scale) + "px";
+          element.style.backgroundPosition = (-column * kIconCellWidth * scale) + "px " + (-row * kIconCellHeight * scale) + "px";
+        });
+      }
+      function call(name, ...args) {
+        const fn = bridge(name);
+        return fn ? fn(...args) : -1;
+      }
+      function nameOf(slot) {
+        let text = "";
+        for (let position = 0; position < 64; ++position) {
+          const code = call("mu_web_skill_name_char", slot, position);
+          if (code <= 0) break;
+          text += String.fromCodePoint(code);
+        }
+        return text;
+      }
+      let nameTimer = 0;
+      function flashSkillName(slot) {
+        const text = slot >= 0 ? nameOf(slot) : "Ataque";
+        if (!text) return;
+        skillName.textContent = text;
+        skillName.classList.add("shown");
+        clearTimeout(nameTimer);
+        nameTimer = setTimeout(() => skillName.classList.remove("shown"), 1400);
+      }
+
+      // The skills the player put on the screen, by skill number (kept in the browser): the ones the hero has show.
+      const kSkillConfigKey = "mu-skill-config";
+      let configuredSkills = [];
+      try {
+        const saved = JSON.parse(localStorage.getItem(kSkillConfigKey) || "[]");
+        if (Array.isArray(saved)) configuredSkills = saved.map(Number).filter((type) => type > 0).slice(0, kSkillButtons);
+      } catch (error) {
+        // Start with none.
+      }
+      function saveSkillConfig() {
+        try { localStorage.setItem(kSkillConfigKey, JSON.stringify(configuredSkills)); } catch (error) { /* not kept */ }
+      }
+      // The hero's skills: slot by skill number.
+      function heroSkills() {
+        const slots = new Map();
+        const count = Math.max(0, call("mu_web_skill_slot_count"));
+        for (let slot = 0; slot < count; ++slot) {
+          const type = call("mu_web_skill_type", slot);
+          if (type > 0 && !slots.has(type)) slots.set(type, slot);
+        }
+        return slots;
+      }
+      function skillOrder() {
+        const slots = heroSkills();
+        return configuredSkills.filter((type) => slots.has(type)).map((type) => slots.get(type));
+      }
+
+      // The skill panel: every skill the hero has, the chosen ones lit with their place on the screen.
+      const skillPanel = document.getElementById("mu-skill-panel");
+      const skillGrid = document.getElementById("mu-skill-grid");
+      function renderSkillPanel() {
+        const slots = heroSkills();
+        skillGrid.textContent = "";
+        if (slots.size === 0) {
+          const empty = document.createElement("div");
+          empty.className = "mu-panel-empty";
+          empty.textContent = "Este personaje aún no tiene habilidades.";
+          skillGrid.appendChild(empty);
+          return;
+        }
+        for (const [type, slot] of slots) {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "mu-skill-card";
+          card.innerHTML = '<span class="mu-card-order"></span><span class="mu-icon"></span><span class="mu-card-name"></span>';
+          card.querySelector(".mu-card-name").textContent = nameOf(slot) || ("#" + type);
+          const place = configuredSkills.indexOf(type);
+          card.classList.toggle("on", place >= 0);
+          card.querySelector(".mu-card-order").textContent = place >= 0 ? String(place + 1) : "";
+          showIcon(card.querySelector(".mu-icon"), call("mu_web_skill_icon", slot), 40);
+          card.addEventListener("click", () => {
+            const at = configuredSkills.indexOf(type);
+            if (at >= 0) {
+              configuredSkills.splice(at, 1);
+            } else if (configuredSkills.length < kSkillButtons) {
+              configuredSkills.push(type);
+            } else {
+              skillName.textContent = "Máximo " + kSkillButtons + " habilidades: quita una primero.";
+              skillName.classList.add("shown");
+              clearTimeout(nameTimer);
+              nameTimer = setTimeout(() => skillName.classList.remove("shown"), 1600);
+              return;
+            }
+            saveSkillConfig();
+            renderSkillPanel();
+            refreshSkills();
+          });
+          skillGrid.appendChild(card);
+        }
+      }
+      function openSkillPanel() {
+        releaseAllSkills();
+        renderSkillPanel();
+        document.body.classList.add("mu-skill-panel-open");
+      }
+      function closeSkillPanel() {
+        document.body.classList.remove("mu-skill-panel-open");
+      }
+      document.getElementById("mu-skill-config").addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (document.body.classList.contains("mu-skill-panel-open")) closeSkillPanel(); else openSkillPanel();
+      });
+      document.getElementById("mu-skill-panel-close").addEventListener("click", closeSkillPanel);
+      skillPanel.addEventListener("pointerdown", (event) => { if (event.target === skillPanel) closeSkillPanel(); });
+      for (const type of ["keydown", "keyup", "keypress"]) skillPanel.addEventListener(type, (event) => event.stopPropagation());
+
+      function refreshSkills() {
+        const order = skillOrder();
+        const current = call("mu_web_current_skill");
+        skillButtons.forEach((button, index) => {
+          const slot = index < order.length ? order[index] : -1;
+          if (Number(button.dataset.slot) !== slot) {
+            if (button === autoButton) releaseAuto();
+            button.dataset.slot = String(slot);
+            button.querySelector(".mu-num").textContent = slot >= 0 ? String(index + 1) : "";
+          }
+          button.classList.toggle("empty", slot < 0);
+          button.classList.toggle("current", slot >= 0 && slot === current);
+          const height = Math.round(button.clientHeight * 0.62);
+          showIcon(button.querySelector(".mu-icon"), slot >= 0 ? call("mu_web_skill_icon", slot) : 0, height);
+          const cooldown = slot >= 0 ? Math.max(0, call("mu_web_skill_cooldown", slot)) : 0;
+          button.querySelector(".mu-cd").style.setProperty("--cd", String(cooldown / 1000));
+        });
+        const attackPacked = current >= 0 ? call("mu_web_skill_icon", current) : 0;
+        attackButton.classList.toggle("has-icon", attackPacked > 0);
+        showIcon(attackIcon, attackPacked, Math.round(attackButton.clientHeight * 0.6));
+      }
+
+      // Holding: one owner at a time (a button, the attack button or AUTO), so that lifting an older finger never lets
+      // go of what a newer press holds.
+      let holdOwner = null;
+      let autoButton = null;
+      function hold(owner, skill) {
+        holdOwner = owner;
+        call(skill ? "mu_web_set_attack_held" : "mu_web_set_skill_held", 0);
+        call(skill ? "mu_web_set_skill_held" : "mu_web_set_attack_held", 1);
+      }
+      function letGo(owner) {
+        if (holdOwner !== owner) return;
+        holdOwner = null;
+        call("mu_web_set_skill_held", 0);
+        call("mu_web_set_attack_held", 0);
+      }
+      function releaseAuto() {
+        if (!autoButton) return;
+        const button = autoButton;
+        autoButton = null;
+        button.classList.remove("auto");
+        letGo(button);
+      }
+
+      skillButtons.forEach((button) => {
+        let pointer = null;
+        let autoTimer = 0;
+        button.addEventListener("contextmenu", (event) => event.preventDefault());
+        button.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (pointer !== null) return;
+          const slot = Number(button.dataset.slot);
+          // A press while a skill is on AUTO turns AUTO off; on that same button, that is all it does.
+          if (autoButton) {
+            const wasThis = autoButton === button;
+            releaseAuto();
+            if (wasThis) return;
+          }
+          if (slot < 0 || call("mu_web_select_skill", slot) !== 1) return;
+          pointer = event.pointerId;
+          try { button.setPointerCapture(event.pointerId); } catch (error) { /* gone */ }
+          button.classList.add("active");
+          flashSkillName(slot);
+          hold(button, true);
+          clearTimeout(autoTimer);
+          autoTimer = setTimeout(() => {
+            if (pointer === null) return;
+            autoButton = button;
+            button.classList.add("auto");
+          }, kAutoHoldMs);
+        });
+        const release = (event) => {
+          if (pointer === null || (event && event.pointerId !== pointer)) return;
+          pointer = null;
+          clearTimeout(autoTimer);
+          button.classList.remove("active");
+          if (autoButton !== button) letGo(button);
+        };
+        button.addEventListener("pointerup", release);
+        button.addEventListener("pointercancel", release);
+        button.addEventListener("lostpointercapture", release);
+        button._muRelease = () => release(null);
+      });
+
+      let attackPointer = null;
+      attackButton.addEventListener("contextmenu", (event) => event.preventDefault());
+      attackButton.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (attackPointer !== null) return;
+        releaseAuto();
+        attackPointer = event.pointerId;
+        try { attackButton.setPointerCapture(event.pointerId); } catch (error) { /* gone */ }
+        attackButton.classList.add("active");
+        const current = call("mu_web_current_skill");
+        flashSkillName(current);
+        hold(attackButton, current >= 0);
+      });
+      const releaseAttack = (event) => {
+        if (attackPointer === null || (event && event.pointerId !== attackPointer)) return;
+        attackPointer = null;
+        attackButton.classList.remove("active");
+        letGo(attackButton);
+      };
+      attackButton.addEventListener("pointerup", releaseAttack);
+      attackButton.addEventListener("pointercancel", releaseAttack);
+      attackButton.addEventListener("lostpointercapture", releaseAttack);
+
+      // Nothing stays held while the page is away, or out of the game.
+      function releaseAllSkills() {
+        releaseAuto();
+        skillButtons.forEach((button) => button._muRelease());
+        releaseAttack(null);
+        holdOwner = null;
+        call("mu_web_set_skill_held", 0);
+        call("mu_web_set_attack_held", 0);
+        if (padPointer !== null) endPad({ pointerId: padPointer });
+      }
+      window.addEventListener("blur", releaseAllSkills);
+      window.addEventListener("pagehide", releaseAllSkills);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") releaseAllSkills(); });
+
+      // On-screen keyboard: shown while one of the game's text fields takes text; what is typed goes to the game.
+      const osk = document.getElementById("mu-osk");
+      const kSentinel = " ";
+      osk.value = kSentinel;
+      let typing = false;
+      let composing = false;
+      function flushOsk() {
+        const value = osk.value;
+        if (value.length < kSentinel.length) {
+          tapKey("Backspace");
+        } else {
+          for (const character of value.slice(kSentinel.length)) typeCharacter(character);
+        }
+        osk.value = kSentinel;
+      }
+      osk.addEventListener("compositionstart", () => { composing = true; });
+      osk.addEventListener("compositionend", () => { composing = false; flushOsk(); });
+      osk.addEventListener("input", () => { if (!composing) flushOsk(); });
+      osk.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          flushOsk();
+          tapKey("Enter");
+        }
+        event.stopPropagation();
+      });
+      osk.addEventListener("keyup", (event) => event.stopPropagation());
+      osk.addEventListener("keypress", (event) => event.stopPropagation());
+
+      // Login form: stands in for the game's login window while it waits for the account; Entrar logs in through the
+      // game (mu_web_login_*), Volver is the window's Cancel (Escape).
+      const loginForm = document.getElementById("mu-login-form");
+      const loginUser = document.getElementById("mu-login-user");
+      const loginPass = document.getElementById("mu-login-pass");
+      const loginStatus = document.getElementById("mu-login-status");
+      const kLoginUserKey = "muWebLoginUser";
+      const kUsernameField = 0;
+      const kPasswordField = 1;
+      let loginOpen = false;
+      try { loginUser.value = localStorage.getItem(kLoginUserKey) || ""; } catch (error) { /* storage unavailable */ }
+      function putLoginField(put, field, text) {
+        for (const character of text) put(field, character.codePointAt(0));
+      }
+      function submitLogin() {
+        const clear = bridge("mu_web_login_clear");
+        const put = bridge("mu_web_login_put");
+        const submit = bridge("mu_web_login_submit");
+        const username = loginUser.value.trim();
+        const password = loginPass.value;
+        if (!username || !password) {
+          loginStatus.textContent = "Escribe la cuenta y la contraseña.";
+          (username ? loginPass : loginUser).focus();
+          return;
+        }
+        if (!clear || !put || !submit) return;
+        clear();
+        putLoginField(put, kUsernameField, username);
+        putLoginField(put, kPasswordField, password);
+        if (!submit()) {
+          loginStatus.textContent = "Aún no hay conexión con el servidor. Inténtalo de nuevo.";
+          return;
+        }
+        try { localStorage.setItem(kLoginUserKey, username); } catch (error) { /* storage unavailable */ }
+        loginPass.value = "";
+        loginStatus.textContent = "";
+        document.activeElement && document.activeElement.blur();
+      }
+      loginForm.addEventListener("submit", (event) => { event.preventDefault(); submitLogin(); });
+      loginUser.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); loginPass.focus(); }
+      });
+      document.getElementById("mu-login-back").addEventListener("click", () => {
+        document.activeElement && document.activeElement.blur();
+        tapKey("Escape");
+      });
+      // The game listens for keys on the page: what is typed here stays in the form.
+      for (const type of ["keydown", "keyup", "keypress"]) {
+        loginForm.addEventListener(type, (event) => event.stopPropagation());
+      }
+      function updateLoginForm() {
+        const shown = bridge("mu_web_login_shown");
+        const nowOpen = !!(shown && shown());
+        if (nowOpen === loginOpen) return;
+        loginOpen = nowOpen;
+        document.body.classList.toggle("mu-login-open", loginOpen);
+        if (!loginOpen) document.activeElement && loginForm.contains(document.activeElement) && document.activeElement.blur();
+      }
+
+      // Shows the controls in the game's main scene, and the keyboard while a text field takes text.
+      setInterval(() => {
+        updateLoginForm();
+        const scene = bridge("mu_web_scene");
+        const inGame = scene ? scene() === kMainScene : false;
+        if (!inGame && document.body.classList.contains("mu-in-game")) { releaseAllSkills(); closeSkillPanel(); }
+        document.body.classList.toggle("mu-in-game", inGame);
+        if (inGame) refreshSkills();
+        const textActive = bridge("mu_web_text_input_active");
+        const nowTyping = !loginOpen && !!(textActive && textActive());
+        if (nowTyping !== typing) {
+          typing = nowTyping;
+          document.body.classList.toggle("mu-typing", typing);
+          if (typing) {
+            osk.value = kSentinel;
+            osk.focus();
+          } else {
+            osk.blur();
+          }
+        }
+      }, 250);
+      // A tap on the shown field brings the keyboard back after the player closed it.
+      osk.addEventListener("pointerdown", () => osk.focus());
+
+      // Landscape, full screen and the screen kept awake, from the first touch (browsers only allow them after one).
+      function checkOrientation() {
+        document.body.classList.toggle("mu-portrait", window.innerHeight > window.innerWidth);
+      }
+      window.addEventListener("resize", checkOrientation);
+      window.addEventListener("orientationchange", checkOrientation);
+      checkOrientation();
+      let wakeLock = null;
+      async function keepAwake() {
+        try {
+          if ("wakeLock" in navigator && document.visibilityState === "visible" && (!wakeLock || wakeLock.released)) {
+            wakeLock = await navigator.wakeLock.request("screen");
+          }
+        } catch (error) {
+          // Not granted: the screen may dim.
+        }
+      }
+      document.addEventListener("visibilitychange", keepAwake);
+      async function enterAppMode() {
+        keepAwake();
+        try {
+          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+          }
+          if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape");
+        } catch (error) {
+          // Not allowed here (iOS has neither): the rotate prompt asks instead.
+        }
+      }
+      document.addEventListener("pointerdown", enterAppMode, { once: true, capture: true });
+    }
+  </script>
+</body>
+</html>

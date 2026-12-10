@@ -27,7 +27,17 @@ namespace
 // Sound effects are pre-decoded and always played in 2D. The original client hard-coded
 // g_Enable3DSound = false, so nothing was ever spatialized. Placing sounds at absolute
 // world positions while the listener stays at the origin makes them inaudible.
+#if defined(__EMSCRIPTEN__)
+// In the browser the resource manager has no job thread (Initialize()), so a pre-decode runs on the page's thread when
+// the sound loads: every effect decoded at the start (Ogg Vorbis, mostly) held the start back for over a minute. They
+// stay encoded in memory there and decode as they play, which costs little.
+constexpr ma_uint32 kSoundEffectFlags = MA_SOUND_FLAG_NO_SPATIALIZATION;
+// The browser's audio period (Initialize()). Web Audio takes a power of two of frames: 60 ms becomes 4096 frames,
+// about 85 ms at 48 kHz, where miniaudio's default became 2048 (about 43 ms).
+constexpr ma_uint32 kWebAudioPeriodMilliseconds = 60;
+#else
 constexpr ma_uint32 kSoundEffectFlags = MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_NO_SPATIALIZATION;
+#endif
 
 std::string AudioPathToUtf8(const wchar_t* text)
 {
@@ -58,6 +68,29 @@ void NormalizeSeparators(std::string& path)
     std::replace(path.begin(), path.end(), '\\', '/');
 }
 
+// The file to open for an audio path (forward slashes): the path itself when its file exists,
+// else the same name with ".ogg" when that one does. Audio packs often ship the original
+// .wav/.mp3 files converted to Ogg Vorbis, which miniaudio decodes (stb_vorbis).
+std::string WithOggFallback(std::string path)
+{
+    if (Content::Probe(Core::Text::PathFromUtf8(path)) == Content::Found::File)
+    {
+        return path;
+    }
+    const std::size_t dot = path.find_last_of('.');
+    const std::size_t slash = path.find_last_of('/');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+    {
+        return path;
+    }
+    std::string ogg = path.substr(0, dot) + ".ogg";
+    if (ogg != path && Content::Probe(Core::Text::PathFromUtf8(ogg)) == Content::Found::File)
+    {
+        return ogg;
+    }
+    return path;
+}
+
 // Converts a sound effect path to UTF-8 with forward slashes.
 // SFX paths use Windows backslashes (e.g. L"Data\\Sound\\nBlackSmith.wav"); forward
 // slashes work on Windows too.
@@ -65,7 +98,7 @@ std::string ResolveSoundEffectPath(const wchar_t* filename)
 {
     std::string utf8Path = AudioPathToUtf8(filename);
     NormalizeSeparators(utf8Path);
-    return utf8Path;
+    return WithOggFallback(std::move(utf8Path));
 }
 
 // The resource manager opens sounds and music through these, so they are read from the game's content; a file's
@@ -150,12 +183,12 @@ std::string MusicPackName(const std::string& track)
     return pack;
 }
 
-// Whether the track's file is missing only because its pack has not arrived yet. Every pack is ready where all the
-// files are on disk.
+// Whether the track's pack has not arrived yet: a port that downloads its content (the browser) brings the file into
+// memory first, so that starting the track does not wait for the network. Every pack is ready where there is no pack
+// source, as where all the files are on disk.
 bool IsMusicOnItsWay(const std::string& track)
 {
-    return Content::Probe(Core::Text::PathFromUtf8(track)) != Content::Found::File &&
-           Content::RequestPack(MusicPackName(track)).state == Content::PackStatus::State::Pending;
+    return Content::RequestPack(MusicPackName(track)).state == Content::PackStatus::State::Pending;
 }
 
 // Same-track guard shared by PlayMusic()/StopMusic(). m_currentMusicName holds
@@ -251,11 +284,43 @@ bool MiniAudioBackend::Initialize()
 
     ma_engine_config config = ma_engine_config_init();
     config.pResourceManagerVFS = ContentAudioFiles();
+#if defined(__EMSCRIPTEN__)
+    // In the browser the resource manager runs no job thread: its jobs run on the page's thread, inside a load (which
+    // waits for them there) and in the audio callback (ma_engine's Emscripten path). A streamed music load otherwise
+    // waits on the page's thread for the job thread, a wait that spins; when an iPhone's WebKit stalls that thread the
+    // page freezes for good (the login scene's music, which the .ogg fallback finds). As TextureDecodePool.cpp does.
+    {
+        ma_resource_manager_config managerConfig = ma_resource_manager_config_init();
+        managerConfig.pVFS = config.pResourceManagerVFS;
+        managerConfig.decodedFormat = ma_format_f32;
+        managerConfig.jobThreadCount = 0;
+        managerConfig.flags |= MA_RESOURCE_MANAGER_FLAG_NO_THREADING;
+        const ma_result managerResult = ma_resource_manager_init(&managerConfig, &m_resourceManager);
+        if (managerResult != MA_SUCCESS)
+        {
+            mu::log::Get("audio")->error(
+                "AUDIO: MiniAudioBackend::Initialize -- ma_resource_manager_init failed ({})",
+                static_cast<int>(managerResult));
+            return false;
+        }
+        m_ownsResourceManager = true;
+        config.pResourceManager = &m_resourceManager;
+    }
+    // The browser mixes on the page's thread (Web Audio's script processor), between frames: a frame that loads
+    // something (a skill's effects, a new monster) and holds the thread longer than one period leaves the speakers
+    // without samples, and the sound crackles. A longer period rides those frames out; effects start a little later.
+    config.periodSizeInMilliseconds = kWebAudioPeriodMilliseconds;
+#endif
     ma_result result = ma_engine_init(&config, &m_engine);
     if (result != MA_SUCCESS)
     {
         mu::log::Get("audio")->error("AUDIO: MiniAudioBackend::Initialize -- ma_engine_init failed ({})",
                                      static_cast<int>(result));
+        if (m_ownsResourceManager)
+        {
+            ma_resource_manager_uninit(&m_resourceManager);
+            m_ownsResourceManager = false;
+        }
         return false;
     }
 
@@ -292,6 +357,11 @@ void MiniAudioBackend::Shutdown()
     m_failedMusicNames.clear();
 
     ma_engine_uninit(&m_engine);
+    if (m_ownsResourceManager)
+    {
+        ma_resource_manager_uninit(&m_resourceManager);
+        m_ownsResourceManager = false;
+    }
     m_initialized = false;
 }
 
@@ -689,7 +759,7 @@ bool MiniAudioBackend::HasFailedMusicTrack(const char* name) const
 
 bool MiniAudioBackend::StartMusicStream(const std::string& identity)
 {
-    const std::string& filePath = identity;
+    const std::string filePath = WithOggFallback(identity);
     const Content::Found found = Content::Probe(Core::Text::PathFromUtf8(filePath));
     if (found != Content::Found::File)
     {

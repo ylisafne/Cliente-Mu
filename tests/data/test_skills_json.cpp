@@ -110,15 +110,13 @@ TEST_CASE("Skills.json: every shipped master skill and the skill it builds on ar
     std::vector<ItemDataIssue> issues;
     Data::Skills::ValidateMasterSkillNumbers(
         masters.skills, [](int skill) { return g_SkillDatabase.Has(skill); }, "MasterSkills.json", issues);
-    // Nova Cast Strengthener (395) builds on 58, Nova's charge, which the skill data has no entry for; the tree needs
-    // it learned before 395, as the original client did.
-    REQUIRE(issues.size() == 1);
-    CHECK(issues.front().message.rfind("58 is no skill", 0) == 0);
+    CHECK(issues.empty());
+    // Nova Cast Strengthener (395) builds on Nova (40), the skill the server puts in the learned list. 58 is only
+    // Nova's charge inside the client: the learned list never holds it, so a tree waiting for 58 could never open.
     const auto nova = std::find_if(masters.skills.begin(), masters.skills.end(),
                                    [](const Data::Skills::MasterSkillDefinition& skill) { return skill.skill == 395; });
     REQUIRE(nova != masters.skills.end());
-    CHECK(issues.front().field ==
-          Data::Skills::MasterSkillField(static_cast<size_t>(nova - masters.skills.begin()), "brand"));
+    CHECK(nova->brand == AT_SKILL_NOVA);
 }
 
 TEST_CASE("Skills.json: a number used twice or an unknown class stops the game, a long name is cut")

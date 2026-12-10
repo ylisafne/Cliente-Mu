@@ -228,6 +228,10 @@ pending or failed. Where there is no source, every pack is ready.
 
 - `map<n>`: a map's files, as `Data/Maps/Files/Map<n>.json` lists them. A map change asks for it and waits (the old
   map stays on screen) before its first load step. A failed pack drops the map change.
+  - In the browser each map's files are also built into one compressed file (`scripts/web_content_packs.py`, named in
+    `content-packs.json` beside the page), so the pack arrives with one request instead of one per file. The start's
+    files (`content-preload.txt`) are the `shared` pack, in a few chunks. What a pack file does not bring is fetched
+    file by file, as before.
 - `monster<n>`: one monster's or NPC's files, as `Data/Maps/Files/Monsters.json` lists them under its number. A server
   can spawn any monster on any map, so `CreateMonster` asks for the pack at each spawn; the source answers ready for a
   pack it already has, such as the monsters of the map's own pack.

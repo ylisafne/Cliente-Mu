@@ -67,13 +67,14 @@ public:
      *
      * Behavior:
      * - Uncapped mode (msPerFrame <= 0): Always returns true (render every frame)
-     * - Capped mode: Returns true only when enough time has elapsed for target FPS
+     * - Capped mode: Returns true only when enough time has elapsed for target FPS, less `slackMs`
+     *   (a loop paced from outside, as the browser's animation frames are, ticks a little early or late)
      */
-    bool ShouldRenderNextFrame() const {
+    bool ShouldRenderNextFrame(double slackMs = 0.0) const {
         if (msPerFrame <= 0.0) {
             return true;  // Uncapped: always render
         }
-        return (currentTickCount - lastRenderTickCount) >= msPerFrame;
+        return (currentTickCount - lastRenderTickCount) + slackMs >= msPerFrame;
     }
 
     /**

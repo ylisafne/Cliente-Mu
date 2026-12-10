@@ -62,9 +62,15 @@ add_test(NAME network_bridge_exports_listed_and_headers_platform_free
     COMMAND "${Python3_EXECUTABLE}" "${MU_TESTS}/check_network_bridge.py" "${MU_REPO_ROOT}")
 add_test(NAME network_bridge_check_fixtures
     COMMAND "${Python3_EXECUTABLE}" "${MU_TESTS}/test_check_network_bridge.py")
-# The shader check itself runs in CI with naga (scripts/check_shaders_wgsl.py); its binding split needs none.
+# The shader check itself runs in CI with naga (scripts/check_shaders_wgsl.py); its binding renumbering needs none.
 add_test(NAME shaders_wgsl_check_fixtures
     COMMAND "${Python3_EXECUTABLE}" "${MU_TESTS}/test_check_shaders_wgsl.py")
+# The browser build's content manifest: what the page may read.
+add_test(NAME web_content_manifest_lists_content
+    COMMAND "${Python3_EXECUTABLE}" "${MU_TESTS}/test_web_content_manifest.py")
+# The browser build's content packs: a map's files as one download.
+add_test(NAME web_content_packs_hold_map_files
+    COMMAND "${Python3_EXECUTABLE}" "${MU_TESTS}/test_web_content_packs.py")
 add_test(NAME platform_services_only_in_adapters
     COMMAND "${Python3_EXECUTABLE}" "${MU_TESTS}/check_platform_services.py" "${MU_REPO_ROOT}")
 add_test(NAME platform_services_check_fixtures

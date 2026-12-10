@@ -110,6 +110,11 @@ extern int g_iNoMouseTime;
 
 void WaitForNextActivity(bool usePreciseSleep)
 {
+#if defined(__EMSCRIPTEN__)
+    // The browser calls each iteration from an animation frame, which paces the loop. A sleep on the page's thread
+    // is a busy wait that blocks the page, so the browser build never waits here.
+    (void)usePreciseSleep;
+#else
     // We only sleep when we have enough time to sleep and have some additional rest time.
     const auto current_frame_time_ms = g_frameTiming.GetCurrentFrameTime();
     const auto current_ms_per_frame = g_frameTiming.GetMsPerFrame();
@@ -134,10 +139,18 @@ void WaitForNextActivity(bool usePreciseSleep)
     {
         std::this_thread::yield();
     }
+#endif
 }
 
 bool CheckRenderNextFrame()
 {
     g_frameTiming.UpdateCurrentTime(g_pTimer->GetTimeElapsed());
+#if defined(__EMSCRIPTEN__)
+    // Animation frames come at the display's rate with some jitter: one a little early must still draw, or a cap at
+    // the display's rate draws every other frame.
+    constexpr double kAnimationFrameSlackMs = 4.0;
+    return g_frameTiming.ShouldRenderNextFrame(kAnimationFrameSlackMs);
+#else
     return g_frameTiming.ShouldRenderNextFrame();
+#endif
 }

@@ -1,0 +1,26 @@
+struct VertexOutput {
+    @builtin(position) member: vec4<f32>,
+    @location(0) member_1: vec2<f32>,
+}
+
+var<private> input_u002e_vertexId_1: u32;
+var<private> u0040_entryPointOutput_u002e_pos: vec4<f32> = vec4<f32>(0f, 0f, 0f, 1f);
+var<private> u0040_entryPointOutput_u002e_uv: vec2<f32>;
+
+fn main_1() {
+    let _e8 = input_u002e_vertexId_1;
+    let _e12 = f32(((_e8 << bitcast<u32>(1i)) & 2u));
+    let _e14 = f32((_e8 & 2u));
+    u0040_entryPointOutput_u002e_pos = vec4<f32>(((_e12 * 2f) - 1f), (1f - (_e14 * 2f)), 0f, 1f);
+    u0040_entryPointOutput_u002e_uv = vec2<f32>(_e12, _e14);
+    return;
+}
+
+@vertex 
+fn main(@builtin(vertex_index) input_u002e_vertexId: u32) -> VertexOutput {
+    input_u002e_vertexId_1 = input_u002e_vertexId;
+    main_1();
+    let _e4 = u0040_entryPointOutput_u002e_pos;
+    let _e5 = u0040_entryPointOutput_u002e_uv;
+    return VertexOutput(_e4, _e5);
+}
