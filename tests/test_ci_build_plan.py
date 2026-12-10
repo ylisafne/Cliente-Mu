@@ -319,7 +319,8 @@ class BuildPlanTests(unittest.TestCase):
                 env = dict(os.environ, ImageVersion=image, TEST_COMPILER=str(compiler),
                            TEST_VCPKG_REVISION=revision, GITHUB_OUTPUT=str(output),
                            TEST_CACHE_SCRIPT=str(ROOT / "scripts/ci_vcpkg_cache_key.ps1"))
-                subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", command],
+                subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive",
+                                "-ExecutionPolicy", "Bypass", "-Command", command],
                                env=env, check=True, capture_output=True)
                 lines = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8-sig").split())
                 identities.add(lines["identity"])
