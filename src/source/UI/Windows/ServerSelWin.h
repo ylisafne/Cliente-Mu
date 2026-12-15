@@ -47,6 +47,15 @@ public:
     // such group or server, or when the server is full.
     bool SelectServer(const wchar_t* groupName, int serverIndex);
 
+    // With a single server on the list, joins it without showing the list. Returns false, and
+    // leaves showing the list to the caller, with several servers or when the one is full.
+    bool JoinOnlyServer();
+    // Whether JoinOnlyServer() joined the server since the list was last shown.
+    bool JoinedOnlyServer() const
+    {
+        return m_joinedOnlyServer;
+    }
+
 #ifdef _EDITOR
     // The ID (CServerGroup::m_iServerIndex) of the open group, or -1; for the
     // editor, before it builds the groups again.
@@ -187,6 +196,7 @@ private:
     std::map<Rml::String, Data::ServerList::CoveredSegments> m_coveredByLoadText;
     // FitLoadTexts has rows left to measure, or its last pass changed them.
     bool m_fitPending = true;
+    bool m_joinedOnlyServer = false;
     // The window size of FitLoadTexts' last pass; another size lays the rows out anew.
     unsigned int m_fitWindowWidth = 0;
     unsigned int m_fitWindowHeight = 0;

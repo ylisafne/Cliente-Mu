@@ -34,12 +34,19 @@ void ServerListReceived()
             g_ServerListManager->GetServerGroupSize(), g_ServerSelWin.IsVisible(), g_ServerSelWin.IsActive(),
             g_LoginMainWin.IsVisible(), g_LoginMainWin.IsActive(), g_CreditWin.IsVisible());
     }
-    if (!g_CreditWin.IsVisible())
+    if (g_CreditWin.IsVisible())
     {
-        g_ServerSelWin.Show(true);
-        g_ServerSelWin.UpdateDisplay();
-        g_LoginMainWin.Show(true);
+        return;
     }
+    g_LoginMainWin.Show(true);
+    // Places the groups first: the only server is the only one of the groups shown.
+    g_ServerSelWin.UpdateDisplay();
+    if (!g_LoginWin.IsVisible() && g_ServerSelWin.JoinOnlyServer())
+    {
+        return;
+    }
+    g_ServerSelWin.Show(true);
+    g_ServerSelWin.UpdateDisplay();
 }
 
 void ShowLoginWindow()

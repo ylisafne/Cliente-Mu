@@ -12,8 +12,10 @@
 #ifdef KJH_ADD_INGAMESHOP_UI_SYSTEM
 #include "BannerInfoList.h"
 #include "BannerInfo.h"
-#include <filesystem>
-#include <fstream>
+#include "ShopScriptText.h"
+
+#include <optional>
+#include <string>
 
 CBannerInfoList::CBannerInfoList() // OK
 {
@@ -26,42 +28,24 @@ CBannerInfoList::~CBannerInfoList() // OK
 
 WZResult CBannerInfoList::LoadBanner(std::wstring strDirPath, std::wstring strScriptFileName, bool bDonwLoad)
 {
-    static WZResult result;
-
-    result.BuildSuccessResult();
-
-    std::wifstream ifs;
-
-    std::wstring path = strDirPath + strScriptFileName;
-
-    ifs.open(mu_resolved_narrow_path(path), std::ifstream::in);
-
-    if (ifs.is_open())
+    WZResult result;
+    const std::optional<std::string> bytes = GameShop::ScriptText::Read(strDirPath + strScriptFileName);
+    if (!bytes)
     {
-        this->Clear();
+        result.SetResult(6, 0, L"Banner file open fail");
+        return result;
+    }
 
-        wchar_t buff[1024] = { 0 };
+    this->Clear();
 
-        while (true)
+    for (const std::wstring& line : GameShop::ScriptText::Lines(*bytes))
+    {
+        CBannerInfo info;
+        if (info.SetBanner(line, strDirPath, bDonwLoad))
         {
-            if (!ifs.getline(buff, std::size(buff)))
-                break;
-
-            CBannerInfo info;
-
-            if (info.SetBanner(buff, strDirPath, bDonwLoad))
-            {
-                this->Append(info);
-            }
+            this->Append(info);
         }
-
-        ifs.close();
     }
-    else
-    {
-        result.SetResult(6, GetLastError(), L"Banner file open fail");
-    }
-
     return result;
 }
 

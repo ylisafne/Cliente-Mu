@@ -1,8 +1,9 @@
 // What the browser build's page (src/web/index.html) asks the game, for its touch controls: which scene runs, where the
 // hero stands on the canvas (the joystick walks from there) and whether a text field takes the keyboard (the controls
 // make way for it). The controls act through the same pointer and key events a mouse and a keyboard send.
-// On a phone the game's own login fields can't open the device's keyboard, so the page shows a form of its own while
-// the login window is up and hands what the player typed to the login (mu_web_login_*).
+// The page shows a login form of its own (with the account's registration) in place of the game's login window, on
+// every device: it hides the window (mu_web_login_replace) and hands what the player typed to the login
+// (mu_web_login_*). On a phone the game's own fields couldn't open the device's keyboard either.
 // Without a cursor to put on a monster, the page's skill buttons read the hero's skills (mu_web_skill_*, their icon
 // cells in the game's icon atlases and their cooldown), pick one and hold it, or hold the plain attack: the game then
 // casts on the selected or the nearest monster (GameLogic/Automation/TouchCombat.h).
@@ -126,7 +127,8 @@ EMSCRIPTEN_KEEPALIVE void mu_web_login_put(int field, int codePoint)
     }
 }
 
-// Logs in with the credentials the page put, as the login window's OK does. 0 when the login can't go out now.
+// Logs in with the credentials the page put, as the login window's OK does. 0 when the login can't go out now: the
+// login then put the window away (CLoginWin::SubmitCredentials), so one still up means nothing went out.
 EMSCRIPTEN_KEEPALIVE int mu_web_login_submit()
 {
     const bool ready = mu_web_login_shown() == 1 && !s_webLoginUsername.empty() && !s_webLoginPassword.empty();
@@ -135,7 +137,22 @@ EMSCRIPTEN_KEEPALIVE int mu_web_login_submit()
         g_LoginWin.SubmitCredentials(s_webLoginUsername.c_str(), s_webLoginPassword.c_str());
     }
     s_webLoginPassword.clear();
-    return ready ? 1 : 0;
+    return ready && !g_LoginWin.IsVisible() ? 1 : 0;
+}
+
+// The page shows its login form in place of the game's login window (1), or lets the window show (0).
+EMSCRIPTEN_KEEPALIVE void mu_web_login_replace(int replaced)
+{
+    g_LoginWin.SetReplacedByPage(replaced != 0);
+}
+
+// Back to the server list, as the login window's Cancel does; nothing while the window doesn't wait for the account.
+EMSCRIPTEN_KEEPALIVE void mu_web_login_cancel()
+{
+    if (mu_web_login_shown() == 1)
+    {
+        g_LoginWin.Cancel();
+    }
 }
 
 // The number of hero skill slots the page may ask about (mu_web_skill_type and the others take a slot below it).

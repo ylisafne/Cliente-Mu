@@ -12,8 +12,11 @@
        that walks, skill buttons that pick a skill and cast it while held (on the selected or the nearest monster; a long press keeps
        it casting), an attack button, potion keys, the MU Helper, the game's
        windows, an on-screen keyboard for the chat, full screen, landscape and the screen kept awake;
-     - on a phone, while the game's login window waits for the account, shows a login form of the page's own: the
-       game's fields can't open the device's keyboard, these can (and a password manager can fill them).
+     - in place of the game's login window, on every device, shows a login form of the page's own, which also creates
+       the account (POST /api/register, the Public registration plugin): a password manager can fill it, and on a
+       phone it opens the device's keyboard, which the game's fields can't;
+     - keeps the account the player logged in with in the tab (muWebSession) and logs in with it by itself, so after a
+       reload the player goes from the server list (or, with a single server, straight) to the character selection.
      The controls only send the pointer and key events a mouse and a keyboard would, and ask the game where the hero
      stands and which scene runs (App/Platform/Adapters/PageBridgeWeb.cpp). -->
 <html lang="es">
@@ -58,8 +61,7 @@
     }
     #mu-loader-actions { margin-top: 16px; display: none; gap: 10px; justify-content: center; flex-wrap: wrap; }
     #mu-loader-actions.shown { display: flex; }
-    #mu-loader-previous, #mu-loader-skip { display: none; margin-top: 14px; }
-    #mu-loader-skip.shown { display: inline-block; }
+    #mu-loader-previous { display: none; margin-top: 14px; }
     #mu-loader-previous.shown { display: inline-block; }
     #mu-loader-log {
       display: none; margin: 12px 0 0; max-height: 30vh; overflow: auto; text-align: left; white-space: pre-wrap;
@@ -223,7 +225,7 @@
     body.mu-typing #mu-osk { display: block; }
     body.mu-login-open #mu-osk { display: none; }
 
-    /* Login form (phone) */
+    /* Login form: in place of the game's login window, on every device, with the account's registration. */
     #mu-login {
       position: fixed; z-index: 36; inset: 0; display: none; align-items: flex-start; justify-content: center;
       padding: calc(10px + env(safe-area-inset-top)) 12px 12px; background: rgba(0, 0, 0, 0.55); overflow: auto;
@@ -245,6 +247,15 @@
     #mu-login .mu-login-actions .mu-button { flex: 1; }
     #mu-login-submit { background: #6a4a17; }
     #mu-login-status { min-height: 1.2em; font-size: 12px; color: #ff9b80; text-align: center; }
+    #mu-login-status.ok { color: #9fe0a0; }
+    #mu-login .mu-login-subtitle { text-align: center; font-size: 13px; color: #c9b892; margin-top: -4px; }
+    #mu-login .mu-register-only { display: none; }
+    #mu-login form.mu-registering .mu-register-only { display: grid; }
+    #mu-login .mu-login-switch {
+      background: none; border: none; padding: 4px; color: #f2cf7a; font: 13px sans-serif; text-decoration: underline;
+      cursor: pointer;
+    }
+    #mu-login button:disabled { opacity: 0.6; cursor: default; }
   </style>
 </head>
 <body>
@@ -256,7 +267,6 @@
       <div id="mu-loader-phase">Preparando…</div>
       <div class="mu-loader-bar"><div id="mu-loader-fill"></div></div>
       <div id="mu-loader-small"></div>
-      <button type="button" class="mu-button" id="mu-loader-skip">Jugar ya</button>
       <button type="button" class="mu-button" id="mu-loader-previous">Copiar log del intento anterior</button>
       <pre id="mu-loader-log"></pre>
       <div id="mu-loader-actions">
@@ -330,6 +340,7 @@
   <div id="mu-login">
     <form id="mu-login-form" autocomplete="on" novalidate>
       <div class="mu-login-title">MU ONLINE</div>
+      <div class="mu-login-subtitle" id="mu-login-subtitle">Iniciar sesión</div>
       <label>Cuenta
         <input id="mu-login-user" name="username" type="text" autocomplete="username" autocapitalize="off"
                autocorrect="off" spellcheck="false" enterkeyhint="next" maxlength="10" required>
@@ -338,11 +349,20 @@
         <input id="mu-login-pass" name="password" type="password" autocomplete="current-password"
                enterkeyhint="go" maxlength="20" required>
       </label>
+      <label class="mu-register-only">Repite la contraseña
+        <input id="mu-login-pass2" name="password-repeat" type="password" autocomplete="new-password"
+               enterkeyhint="next" maxlength="20">
+      </label>
+      <label class="mu-register-only">Email (opcional)
+        <input id="mu-login-email" name="email" type="email" autocomplete="email" autocapitalize="off"
+               autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="100">
+      </label>
       <div id="mu-login-status"></div>
       <div class="mu-login-actions">
         <button type="button" class="mu-button" id="mu-login-back">Volver</button>
         <button type="submit" class="mu-button" id="mu-login-submit">Entrar</button>
       </div>
+      <button type="button" class="mu-login-switch" id="mu-login-switch">¿No tienes cuenta? Crear cuenta</button>
     </form>
   </div>
 
@@ -468,8 +488,57 @@
     // The WebGPU features the game's renderer cannot do without (Render/Renderer/Adapters/GpuDeviceWebGpu.cpp,
     // kRequiredFeatures): asked of the browser before the download, so that a device without them is told at once.
     const kRequiredGpuFeatures = ["depth-clip-control", "indirect-first-instance"];
+    // Why the page is not cross-origin isolated, in words a player can act on: the cases in the order they rule each
+    // other out (no secure context makes the headers moot, a WebView ignores them, an old Chrome predates them), then
+    // whether the server sent the headers at all (a same-origin HEAD of this page shows them).
+    async function isolationProblem() {
+      const agent = navigator.userAgent;
+      logLine("crossOriginIsolated: false; isSecureContext: " + window.isSecureContext + "; " + location.protocol +
+        "//" + location.host + "; " + agent);
+      if (location.protocol === "file:") {
+        return "Abriste la página como archivo. Ábrela desde un servidor (scripts/serve_web.py) o en https://play.muinca.net.";
+      }
+      if (!window.isSecureContext) {
+        return "La página está en http://" + location.host + " y el navegador solo la aísla por https:// (o en localhost). " +
+          "Ábrela en https://play.muinca.net.";
+      }
+      let framed = false;
+      try {
+        framed = window.top !== window.self;
+      } catch (error) {
+        framed = true;
+      }
+      if (framed) return "La página está dentro de otra página (iframe). Ábrela directamente en https://play.muinca.net.";
+      const inApp = /FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|TikTok|musical_ly|Snapchat|Twitter|GSA\//.exec(agent);
+      if (/Android/.test(agent) && (/; wv\)/.test(agent) || inApp)) {
+        return "Esto es el navegador interno de otra app" + (inApp ? " (" + inApp[0].replace(/\/$/, "") + ")" : "") +
+          ", que no permite el juego. Usa ⋮ → «Abrir en Chrome», o abre Chrome y escribe play.muinca.net.";
+      }
+      if (inApp) return "Esto es el navegador interno de otra app (" + inApp[0].replace(/\/$/, "") + "). Abre la página en Safari o Chrome.";
+      const chrome = /(?:Chrome|CriOS)\/(\d+)/.exec(agent);
+      const android = /Android/.test(agent);
+      if (chrome && !/Edg|OPR|SamsungBrowser/.test(agent) && Number(chrome[1]) < (android ? 88 : 92)) {
+        return "Tu Chrome (versión " + chrome[1] + ") es demasiado antiguo. Actualízalo desde la tienda de aplicaciones.";
+      }
+      let headersSent = null;
+      try {
+        const response = await fetch(location.href, { method: "HEAD", cache: "no-store" });
+        headersSent = response.headers.get("Cross-Origin-Opener-Policy") === "same-origin" &&
+          response.headers.get("Cross-Origin-Embedder-Policy") === "require-corp";
+      } catch (error) {
+        // Unknown: told as the browser's below.
+      }
+      if (headersSent === false) {
+        return "El servidor no envía las cabeceras de aislamiento (Cross-Origin-Opener-Policy y Cross-Origin-Embedder-Policy).";
+      }
+      const browser = /SamsungBrowser\/[\d.]+|Edg[A-Za-z]*\/[\d.]+|OPR\/[\d.]+|Firefox\/[\d.]+|(?:Chrome|CriOS)\/[\d.]+|Version\/[\d.]+ (?:Mobile\/\S+ )?Safari/
+        .exec(agent);
+      return "Este navegador" + (browser ? " (" + browser[0] + ")" : "") + " no aísla la página aunque el servidor lo pide. " +
+        "Prueba con Chrome, Edge o Safari actualizados, sin modo de ahorro de datos ni el navegador de otra app.";
+    }
+
     async function missingBrowserFeature() {
-      if (!window.crossOriginIsolated) return "Esta página debe servirse con aislamiento de origen (cabeceras COOP/COEP).";
+      if (!window.crossOriginIsolated) return await isolationProblem();
       if (!navigator.gpu) return "Este navegador no tiene WebGPU. Usa un Chrome, Edge, Safari o Firefox actual.";
       let adapter = null;
       try {
@@ -700,6 +769,10 @@
       setStatus: (text) => { if (text) loader.show(undefined, undefined, text); },
       monitorRunDependencies: () => {},
       onRuntimeInitialized: () => { runtimeReady = true; waitForFirstScene(); },
+      // The browser took the game's GPU device away (Render/Renderer/Adapters/GpuDeviceWebGpu.cpp, OnDeviceLost): its
+      // GPU process died or reset, often for lack of memory. Nothing draws after that; a reload gets a new device.
+      muOnGpuLost: (message) => loader.fail("El navegador perdió la conexión con la GPU (se quedó sin memoria o se reinició). " +
+        "Pulsa «Reintentar»; si se repite, cierra otras pestañas y apps.", message),
       onAbort: (what) => loader.fail("El juego se detuvo.", what),
       onExit: (code) => loader.fail("El juego se cerró (código " + code + ").", null),
       muFetchContent: fetchContent,
@@ -771,15 +844,15 @@
     }
 
     // ---- The whole game before the start -----------------------------------------------------------------------------
-    // On a computer the page downloads every map's pack, the monsters' and the music's, into the content cache before
-    // the game starts, so that a map change or a new track reads from the device instead of the network. A later visit finds them there and
-    // only checks. "Jugar ya" starts the game without waiting: what is left then downloads in the background while
-    // the game plays (prefetchOtherContent). Off on a phone (?full=1 turns it on), with ?full=0, and when the browser's
-    // storage has no room for it. The packs go to the cache only, not into the game's memory.
+    // The page downloads every map's pack, the monsters' and the music's, into the content cache before the game
+    // starts, so that a map change or a new track reads from the device instead of the network. A later visit finds
+    // them there and only checks. The game starts once it is all there; what failed downloads when the game asks for
+    // it. The same on a phone as on a computer. Off with ?full=0, and when the browser's storage has no room for it.
+    // The packs go to the cache only, not into the game's memory.
     const kFullParallel = 4;
     const kFullWaitText = "Esto solo pasa la primera vez: luego entrarás al instante y sin esperas entre mapas";
     const kFullKeepFreeBytes = 256 * 1048576;
-    // The towns most players go to first, so that what "Jugar ya" leaves behind is the least visited.
+    // The towns most players go to first.
     const kFullFirstMaps = ["map0", "map2", "map3", "map51", "map1", "map4", "map7", "map8", "map10"];
     // These packs are kept file by file, by each file's path, as the game asks for a monster's files and a track one by
     // one (Module.muFetchContent); a pack's url is cached last, as the mark that it was.
@@ -797,7 +870,7 @@
     async function downloadWholeGame() {
       try {
         const wanted = params.get("full");
-        if (wanted === "0" || (isMobile && wanted !== "1")) return;
+        if (wanted === "0") return;
         const cache = await openContentCache();
         if (!cache) return;
         const order = (name) => { const index = kFullFirstMaps.indexOf(name); return index < 0 ? kFullFirstMaps.length : index; };
@@ -822,8 +895,6 @@
         }
         // Asked so that the browser does not drop the downloads when it needs room; it may say no.
         if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-        let skipped = false;
-        const skip = document.getElementById("mu-loader-skip");
         let arrived = 0;
         const progress = () => {
           const fraction = arrived / Math.max(1, needed);
@@ -832,7 +903,7 @@
         progress();
         let next = 0;
         async function worker() {
-          while (next < chunks.length && !skipped) {
+          while (next < chunks.length) {
             const chunk = chunks[next++];
             let counted = 0;
             try {
@@ -849,10 +920,7 @@
             progress();
           }
         }
-        const workers = Promise.all(Array.from({ length: kFullParallel }, worker));
-        skip.classList.add("shown");
-        await Promise.race([workers, new Promise((resolve) => { skip.onclick = () => { skipped = true; resolve(); }; })]);
-        skip.classList.remove("shown");
+        await Promise.all(Array.from({ length: kFullParallel }, worker));
       } catch (error) {
         console.warn("Content: the whole game's download stopped", error);
       }
@@ -881,6 +949,10 @@
       script.src = "Main.js?v=" + version;
       script.onerror = () => loader.fail("No se pudo descargar el cliente (Main.js).");
       document.body.appendChild(script);
+      // The web shop (shop.js), a window over the game: without it the game plays the same.
+      const shop = document.createElement("script");
+      shop.src = "shop.js?v=" + version;
+      document.body.appendChild(shop);
       // A start that never reaches the game: offer a retry instead of a black page.
       setTimeout(() => { if (!runtimeReady) loader.fail("La carga está tardando demasiado."); }, 120000);
     }
@@ -917,11 +989,273 @@
       }, kScenePollMs);
     }
 
+    // ---- Web session: the game's login skipped ---------------------------------------------------------------------
+    // The page keeps the account the player logged in with on its login form (muWebSession.logIn, below), or one another
+    // form of the page checked (muWebSession.set, e.g. after a yes of the Public registration plugin's /api/login, which
+    // creates no session or token, so the page keeps the login name and the password themselves). While it keeps them
+    // the login doesn't wait for the player: as soon as the game's login window shows (once a server is joined, by the
+    // player on the server list or by the login screen itself when the list has a single server) the page logs in
+    // with them, and the game goes on to the character selection. They are kept in this tab's sessionStorage: a
+    // reload keeps them, closing the tab forgets them, muWebSession.clear() too.
+    // The page tries each login once: when the login window shows again before the character selection, the server
+    // refused it (a wrong or changed password, an account in use), the page forgets the account and shows its form.
+    // Trying again would only run into the account's lock after wrong passwords.
+    const kWebSessionKey = "muWebSession";
+    const kWebSessionPollMs = 250;
+    const kCharacterScene = 4;
+    const kUsernameField = 0;
+    const kPasswordField = 1;
+    let webLoginSent = false;
+    const muWebSession = {
+      read() {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(kWebSessionKey) || "null");
+          const valid = saved && typeof saved.username === "string" && typeof saved.password === "string" &&
+            saved.username !== "" && saved.password !== "";
+          return valid ? saved : null;
+        } catch (error) {
+          return null;
+        }
+      },
+      set(username, password) {
+        webLoginSent = false;
+        try {
+          sessionStorage.setItem(kWebSessionKey, JSON.stringify({ username: String(username).trim(), password: String(password) }));
+        } catch (error) {
+          // Storage unavailable: the player logs in in the game.
+        }
+      },
+      clear() {
+        webLoginSent = false;
+        try { sessionStorage.removeItem(kWebSessionKey); } catch (error) { /* storage unavailable */ }
+      },
+      // Whether the page logs in by itself the next time the login window shows.
+      pending() {
+        return !webLoginSent && this.read() !== null;
+      },
+      // Logs in with an account the player typed or just created, and keeps it as the auto-login's: a refused login
+      // forgets it as well. False when the login can't go out now.
+      logIn(username, password) {
+        if (!sendLoginToGame(username, password)) return false;
+        this.set(username, password);
+        webLoginSent = true;
+        return true;
+      },
+    };
+    window.muWebSession = muWebSession;
+
+    // Hands a login name and password to the game's login window and logs in, as its OK does (mu_web_login_*, one
+    // character at a time). False when the login can't go out now (no login window, no connection yet).
+    function sendLoginToGame(username, password) {
+      if (!window.Module || !Module._mu_web_login_clear || !Module._mu_web_login_put || !Module._mu_web_login_submit) return false;
+      Module._mu_web_login_clear();
+      for (const character of username) Module._mu_web_login_put(kUsernameField, character.codePointAt(0));
+      for (const character of password) Module._mu_web_login_put(kPasswordField, character.codePointAt(0));
+      return Module._mu_web_login_submit() === 1;
+    }
+
+    function autoLogIn() {
+      if (Module._mu_web_scene() >= kCharacterScene) {
+        // In: a later return to the login screen (a change of server) logs in again.
+        webLoginSent = false;
+        return;
+      }
+      if (Module._mu_web_login_shown() !== 1) return;
+      const session = muWebSession.read();
+      if (!session) return;
+      if (webLoginSent) {
+        console.warn("Web session: the server refused the login, the account is logged in by hand");
+        muWebSession.clear();
+        return;
+      }
+      webLoginSent = sendLoginToGame(session.username, session.password);
+    }
+
+    // ---- Login form ------------------------------------------------------------------------------------------------
+    // The page's form takes the place of the game's login window on every device (mu_web_login_replace): it shows
+    // while the window waits for the account, unless the page logs in by itself (muWebSession). Entrar logs in through
+    // the game, Volver goes back to the server list as the window's Cancel does, and "Crear cuenta" creates the account
+    // with the Public registration plugin (POST /api/register, which play.muinca.net's nginx hands to OpenMU) and then
+    // logs in with it. A message of the game (a wrong password) shows over the login window, the form comes back after.
+    const kLoginUserKey = "muWebLoginUser";
+    const kRegisterUrl = "/api/register";
+    const kLoginNameRule = /^[\x21-\x7E]{3,10}$/;
+    const kPasswordMin = 3;
+    const kPasswordMax = 20;
+    const loginPanel = {
+      open: false,
+      registering: false,
+      busy: false,
+      replaced: false,
+      form: document.getElementById("mu-login-form"),
+      subtitle: document.getElementById("mu-login-subtitle"),
+      user: document.getElementById("mu-login-user"),
+      pass: document.getElementById("mu-login-pass"),
+      pass2: document.getElementById("mu-login-pass2"),
+      email: document.getElementById("mu-login-email"),
+      status: document.getElementById("mu-login-status"),
+      submit: document.getElementById("mu-login-submit"),
+      back: document.getElementById("mu-login-back"),
+      switcher: document.getElementById("mu-login-switch"),
+    };
+    try { loginPanel.user.value = localStorage.getItem(kLoginUserKey) || ""; } catch (error) { /* storage unavailable */ }
+
+    function setLoginStatus(text, ok) {
+      loginPanel.status.textContent = text || "";
+      loginPanel.status.classList.toggle("ok", !!ok);
+    }
+    function setLoginMode(registering) {
+      loginPanel.registering = registering;
+      loginPanel.form.classList.toggle("mu-registering", registering);
+      loginPanel.subtitle.textContent = registering ? "Crear cuenta" : "Iniciar sesión";
+      loginPanel.submit.textContent = registering ? "Crear cuenta" : "Entrar";
+      loginPanel.switcher.textContent = registering ? "¿Ya tienes cuenta? Iniciar sesión" : "¿No tienes cuenta? Crear cuenta";
+      loginPanel.pass.autocomplete = registering ? "new-password" : "current-password";
+      loginPanel.pass.enterKeyHint = registering ? "next" : "go";
+      loginPanel.pass2.value = "";
+      setLoginStatus("");
+      focusLoginField();
+    }
+    // The first field still to fill in; not on a phone, where focusing opens the keyboard over the game unasked.
+    function focusLoginField() {
+      if (isMobile || !loginPanel.open) return;
+      (loginPanel.user.value.trim() ? loginPanel.pass : loginPanel.user).focus();
+    }
+    function setLoginBusy(busy) {
+      loginPanel.busy = busy;
+      for (const button of [loginPanel.submit, loginPanel.back, loginPanel.switcher]) button.disabled = busy;
+    }
+
+    // True when the login went out.
+    function submitLogin() {
+      const username = loginPanel.user.value.trim();
+      const password = loginPanel.pass.value;
+      if (!username || !password) {
+        setLoginStatus("Escribe la cuenta y la contraseña.");
+        (username ? loginPanel.pass : loginPanel.user).focus();
+        return false;
+      }
+      if (!muWebSession.logIn(username, password)) {
+        setLoginStatus("Aún no hay conexión con el servidor. Inténtalo de nuevo.");
+        return false;
+      }
+      try { localStorage.setItem(kLoginUserKey, username); } catch (error) { /* storage unavailable */ }
+      loginPanel.pass.value = "";
+      setLoginStatus("");
+      document.activeElement && document.activeElement.blur();
+      return true;
+    }
+
+    function registerErrorText(status, error) {
+      if (status === 400) return "Revisa los datos: cuenta de 3 a 10 caracteres sin espacios, contraseña de 3 a 20 y un email válido.";
+      if (status === 409) return "Esa cuenta ya existe. Elige otro nombre.";
+      if (status === 429 && error === "network_limit_reached") return "Desde tu conexión ya se crearon las cuentas permitidas. Inténtalo más tarde.";
+      if (status === 429) return "Demasiados intentos. Espera unos minutos.";
+      if (status === 404) return "La creación de cuentas está cerrada por ahora.";
+      return "No se pudo crear la cuenta. Inténtalo de nuevo.";
+    }
+    async function submitRegister() {
+      const username = loginPanel.user.value.trim();
+      const password = loginPanel.pass.value;
+      const email = loginPanel.email.value.trim();
+      if (!kLoginNameRule.test(username)) {
+        setLoginStatus("La cuenta lleva de 3 a 10 caracteres, sin espacios ni acentos.");
+        loginPanel.user.focus();
+        return;
+      }
+      if (password.length < kPasswordMin || password.length > kPasswordMax) {
+        setLoginStatus("La contraseña lleva de 3 a 20 caracteres.");
+        loginPanel.pass.focus();
+        return;
+      }
+      if (password !== loginPanel.pass2.value) {
+        setLoginStatus("Las contraseñas no coinciden.");
+        loginPanel.pass2.focus();
+        return;
+      }
+      setLoginBusy(true);
+      setLoginStatus("Creando la cuenta…", true);
+      let status = 0;
+      let error = "";
+      try {
+        const response = await fetch(kRegisterUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(email ? { username, password, email } : { username, password }),
+        });
+        status = response.status;
+        if (!response.ok) error = ((await response.json().catch(() => ({}))).error) || "";
+      } catch (networkError) {
+        console.warn("Registration failed", networkError);
+      }
+      setLoginBusy(false);
+      if (status !== 200 && status !== 201) {
+        setLoginStatus(registerErrorText(status, error));
+        return;
+      }
+      // Created: logs in with it, as Entrar does.
+      loginPanel.email.value = "";
+      setLoginMode(false);
+      loginPanel.user.value = username;
+      loginPanel.pass.value = password;
+      if (!submitLogin()) setLoginStatus("Cuenta creada. Pulsa Entrar para jugar.", true);
+    }
+
+    loginPanel.form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (loginPanel.busy) return;
+      if (loginPanel.registering) submitRegister(); else submitLogin();
+    });
+    loginPanel.switcher.addEventListener("click", () => setLoginMode(!loginPanel.registering));
+    loginPanel.back.addEventListener("click", () => {
+      document.activeElement && document.activeElement.blur();
+      if (Module._mu_web_login_cancel) Module._mu_web_login_cancel();
+    });
+    // Enter goes to the next field, and submits from the last one.
+    for (const field of [loginPanel.user, loginPanel.pass, loginPanel.pass2]) {
+      field.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        const order = loginPanel.registering ? [loginPanel.user, loginPanel.pass, loginPanel.pass2, loginPanel.email] : [loginPanel.user, loginPanel.pass];
+        const next = order[order.indexOf(field) + 1];
+        if (next) { event.preventDefault(); next.focus(); }
+      });
+    }
+    // The game listens for keys on the page: what is typed here stays in the form. Escape is Volver.
+    for (const type of ["keydown", "keyup", "keypress"]) {
+      loginPanel.form.addEventListener(type, (event) => {
+        if (type === "keydown" && event.key === "Escape" && !loginPanel.busy) loginPanel.back.click();
+        event.stopPropagation();
+      });
+    }
+
+    function updateLoginPanel() {
+      if (!loginPanel.replaced && Module._mu_web_login_replace) {
+        Module._mu_web_login_replace(1);
+        loginPanel.replaced = true;
+      }
+      // Kept open while a registration is under way: the window it logs in through may only be behind a message.
+      const nowOpen = loginPanel.busy || (Module._mu_web_login_shown() === 1 && !muWebSession.pending());
+      if (nowOpen === loginPanel.open) return;
+      loginPanel.open = nowOpen;
+      document.body.classList.toggle("mu-login-open", nowOpen);
+      if (nowOpen) {
+        focusLoginField();
+      } else if (document.activeElement && loginPanel.form.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    }
+
+    setInterval(() => {
+      if (!window.Module || !Module._mu_web_scene || !Module._mu_web_login_shown) return;
+      autoLogIn();
+      updateLoginPanel();
+    }, kWebSessionPollMs);
+
     // ---- Background download of the other maps ---------------------------------------------------------------------
     // Once the player is in a map, the page downloads every other map's pack (and then the monsters' files) into the
     // content cache, a few at a time. The game still asks for a map's pack when it enters it (ContentPacksHttp.cpp),
-    // and its files then come from the cache instead of the network. Nothing goes into the game's memory here. Off on
-    // a phone (?prefetch=1 turns it on) and with ?prefetch=0.
+    // and its files then come from the cache instead of the network. Nothing goes into the game's memory here. The
+    // same on a phone as on a computer; off with ?prefetch=0.
     const kPrefetchMainScene = 5;
     const kPrefetchPollMs = 2000;
     const kPrefetchStartDelayMs = 5000;
@@ -934,7 +1268,7 @@
     let prefetchStarted = false;
     function prefetchWhenInGame() {
       const wanted = params.get("prefetch");
-      if (wanted === "0" || (isMobile && wanted !== "1")) return;
+      if (wanted === "0") return;
       const timer = setInterval(() => {
         const scene = Module._mu_web_scene ? Module._mu_web_scene() : -1;
         if (scene !== kPrefetchMainScene || prefetchStarted) return;
@@ -1537,75 +1871,15 @@
       osk.addEventListener("keyup", (event) => event.stopPropagation());
       osk.addEventListener("keypress", (event) => event.stopPropagation());
 
-      // Login form: stands in for the game's login window while it waits for the account; Entrar logs in through the
-      // game (mu_web_login_*), Volver is the window's Cancel (Escape).
-      const loginForm = document.getElementById("mu-login-form");
-      const loginUser = document.getElementById("mu-login-user");
-      const loginPass = document.getElementById("mu-login-pass");
-      const loginStatus = document.getElementById("mu-login-status");
-      const kLoginUserKey = "muWebLoginUser";
-      const kUsernameField = 0;
-      const kPasswordField = 1;
-      let loginOpen = false;
-      try { loginUser.value = localStorage.getItem(kLoginUserKey) || ""; } catch (error) { /* storage unavailable */ }
-      function putLoginField(put, field, text) {
-        for (const character of text) put(field, character.codePointAt(0));
-      }
-      function submitLogin() {
-        const clear = bridge("mu_web_login_clear");
-        const put = bridge("mu_web_login_put");
-        const submit = bridge("mu_web_login_submit");
-        const username = loginUser.value.trim();
-        const password = loginPass.value;
-        if (!username || !password) {
-          loginStatus.textContent = "Escribe la cuenta y la contraseña.";
-          (username ? loginPass : loginUser).focus();
-          return;
-        }
-        if (!clear || !put || !submit) return;
-        clear();
-        putLoginField(put, kUsernameField, username);
-        putLoginField(put, kPasswordField, password);
-        if (!submit()) {
-          loginStatus.textContent = "Aún no hay conexión con el servidor. Inténtalo de nuevo.";
-          return;
-        }
-        try { localStorage.setItem(kLoginUserKey, username); } catch (error) { /* storage unavailable */ }
-        loginPass.value = "";
-        loginStatus.textContent = "";
-        document.activeElement && document.activeElement.blur();
-      }
-      loginForm.addEventListener("submit", (event) => { event.preventDefault(); submitLogin(); });
-      loginUser.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") { event.preventDefault(); loginPass.focus(); }
-      });
-      document.getElementById("mu-login-back").addEventListener("click", () => {
-        document.activeElement && document.activeElement.blur();
-        tapKey("Escape");
-      });
-      // The game listens for keys on the page: what is typed here stays in the form.
-      for (const type of ["keydown", "keyup", "keypress"]) {
-        loginForm.addEventListener(type, (event) => event.stopPropagation());
-      }
-      function updateLoginForm() {
-        const shown = bridge("mu_web_login_shown");
-        const nowOpen = !!(shown && shown());
-        if (nowOpen === loginOpen) return;
-        loginOpen = nowOpen;
-        document.body.classList.toggle("mu-login-open", loginOpen);
-        if (!loginOpen) document.activeElement && loginForm.contains(document.activeElement) && document.activeElement.blur();
-      }
-
       // Shows the controls in the game's main scene, and the keyboard while a text field takes text.
       setInterval(() => {
-        updateLoginForm();
         const scene = bridge("mu_web_scene");
         const inGame = scene ? scene() === kMainScene : false;
         if (!inGame && document.body.classList.contains("mu-in-game")) { releaseAllSkills(); closeSkillPanel(); }
         document.body.classList.toggle("mu-in-game", inGame);
         if (inGame) refreshSkills();
         const textActive = bridge("mu_web_text_input_active");
-        const nowTyping = !loginOpen && !!(textActive && textActive());
+        const nowTyping = !loginPanel.open && !!(textActive && textActive());
         if (nowTyping !== typing) {
           typing = nowTyping;
           document.body.classList.toggle("mu-typing", typing);
