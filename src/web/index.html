@@ -78,12 +78,28 @@
     .mu-rotate-icon { font-size: 56px; display: block; margin-bottom: 12px; animation: mu-rotate 1.6s ease-in-out infinite; }
     @keyframes mu-rotate { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
 
+    /* A phone's page laid out taller than its screen (fitGameToPhone): the game shrinks, and what the page puts over it
+       grows back by --mu-fit, to the size a finger needs. */
+    :root { --mu-fit: 1; --mu-vmin: 1vmin; }
+    body.mu-fit { --mu-vmin: calc(1vmin / var(--mu-fit)); }
+    body.mu-fit #mu-touch {
+      position: fixed; z-index: 30; left: 0; top: 0; width: calc(100vw / var(--mu-fit)); height: calc(100dvh / var(--mu-fit));
+      transform: scale(var(--mu-fit)); transform-origin: 0 0; pointer-events: none;
+    }
+    body.mu-fit #mu-touch > :not(#mu-skill-name) { pointer-events: auto; }
+    body.mu-fit #mu-touch .mu-round:not(#mu-skill-config) { width: 40px; height: 40px; font-size: 16px; }
+    body.mu-fit #mu-touch .mu-round.helper:not(#mu-skill-config) { font-size: 12px; }
+    body.mu-fit #mu-touch #mu-menu { max-height: calc(75vh / var(--mu-fit)); }
+    body.mu-fit .mu-loader-box, body.mu-fit #mu-login form, body.mu-fit #mu-skill-panel .mu-panel,
+    body.mu-fit #mu-shop-button { zoom: var(--mu-fit); }
+    body.mu-fit #mu-skill-panel .mu-panel { max-height: calc(92vh / var(--mu-fit)); }
+
     /* Touch controls */
     #mu-touch { display: none; }
     body.mu-mobile.mu-in-game #mu-touch { display: block; }
     body.mu-typing #mu-touch .mu-hide-typing { display: none; }
     .mu-pad {
-      position: fixed; z-index: 20; left: calc(18px + env(safe-area-inset-left)); bottom: 18px; width: 30vmin; height: 30vmin;
+      position: fixed; z-index: 20; left: calc(18px + env(safe-area-inset-left)); bottom: 18px; width: calc(30 * var(--mu-vmin)); height: calc(30 * var(--mu-vmin));
       min-width: 110px; min-height: 110px; border-radius: 50%; touch-action: none;
       background: radial-gradient(circle, rgba(255, 220, 150, 0.10), rgba(0, 0, 0, 0.35)); border: 2px solid rgba(240, 200, 120, 0.45);
     }
@@ -94,22 +110,22 @@
     }
     .mu-pad.active { border-color: rgba(255, 215, 130, 0.9); }
     .mu-key {
-      width: 11vmin; height: 11vmin; min-width: 42px; min-height: 42px; max-width: 64px; max-height: 64px; border-radius: 50%;
+      width: calc(11 * var(--mu-vmin)); height: calc(11 * var(--mu-vmin)); min-width: 42px; min-height: 42px; max-width: 64px; max-height: 64px; border-radius: 50%;
       border: 2px solid rgba(240, 200, 120, 0.55); background: rgba(20, 14, 6, 0.55); color: #ffe6b0;
       font: bold 15px sans-serif; display: flex; align-items: center; justify-content: center; touch-action: none; padding: 0;
     }
-    .mu-key.small { width: 9vmin; height: 9vmin; min-width: 36px; min-height: 36px; font-size: 13px; }
-    .mu-key.big { width: 17vmin; height: 17vmin; min-width: 64px; min-height: 64px; max-width: 96px; max-height: 96px; font-size: 13px; grid-row: span 2; }
+    .mu-key.small { width: calc(9 * var(--mu-vmin)); height: calc(9 * var(--mu-vmin)); min-width: 36px; min-height: 36px; font-size: 13px; }
+    .mu-key.big { width: calc(17 * var(--mu-vmin)); height: calc(17 * var(--mu-vmin)); min-width: 64px; min-height: 64px; max-width: 96px; max-height: 96px; font-size: 13px; grid-row: span 2; }
     .mu-key.pressed { background: rgba(200, 150, 60, 0.75); }
     .mu-key.on { background: rgba(190, 60, 30, 0.75); border-color: #ffb070; }
     /* Skill buttons: the hero's skills (its hotkeys first) with their icons; held = cast. The attack button shows the
        current skill. */
     .mu-skills {
-      position: fixed; z-index: 20; right: calc(14px + env(safe-area-inset-right) + max(19vmin, 72px)); bottom: 12px;
+      position: fixed; z-index: 20; right: calc(14px + env(safe-area-inset-right) + max(calc(19 * var(--mu-vmin)), 72px)); bottom: 12px;
       display: grid; grid-template-columns: repeat(3, auto); gap: 7px; direction: rtl;
     }
     .mu-skill {
-      position: relative; width: 12vmin; height: 12vmin; min-width: 46px; min-height: 46px; max-width: 70px; max-height: 70px;
+      position: relative; width: calc(12 * var(--mu-vmin)); height: calc(12 * var(--mu-vmin)); min-width: 46px; min-height: 46px; max-width: 70px; max-height: 70px;
       border-radius: 50%; border: 2px solid rgba(240, 200, 120, 0.55); background: rgba(20, 14, 6, 0.6); padding: 0;
       overflow: hidden; touch-action: none; direction: ltr; color: #ffe6b0; font: bold 11px sans-serif;
     }
@@ -134,14 +150,14 @@
     }
     #mu-attack {
       position: fixed; z-index: 20; right: calc(12px + env(safe-area-inset-right)); bottom: 14px;
-      width: 19vmin; height: 19vmin; min-width: 72px; min-height: 72px; max-width: 108px; max-height: 108px;
+      width: calc(19 * var(--mu-vmin)); height: calc(19 * var(--mu-vmin)); min-width: 72px; min-height: 72px; max-width: 108px; max-height: 108px;
       border-radius: 50%; border: 3px solid rgba(255, 190, 100, 0.75); background: rgba(90, 25, 10, 0.6);
       color: #ffe6b0; font: bold 13px sans-serif; padding: 0; overflow: hidden; touch-action: none;
     }
     #mu-attack.active { background: rgba(200, 80, 30, 0.8); transform: scale(0.95); }
     #mu-attack.has-icon .mu-attack-text { display: none; }
     #mu-skill-name {
-      position: fixed; z-index: 21; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + min(max(19vmin, 72px), 108px) + 52px);
+      position: fixed; z-index: 21; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + min(max(calc(19 * var(--mu-vmin)), 72px), 108px) + 52px);
       max-width: 40vw; padding: 3px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: #ffe6b0;
       font: bold 12px sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
       opacity: 0; transition: opacity 0.3s;
@@ -172,8 +188,8 @@
     }
     /* The button that opens the skill panel, beside the attack button. */
     #mu-skill-config {
-      position: fixed; z-index: 20; right: calc(12px + env(safe-area-inset-right) + (min(max(19vmin, 72px), 108px) - 36px) / 2);
-      bottom: calc(14px + min(max(19vmin, 72px), 108px) + 8px); width: 36px; height: 36px; font-size: 17px;
+      position: fixed; z-index: 20; right: calc(12px + env(safe-area-inset-right) + (min(max(calc(19 * var(--mu-vmin)), 72px), 108px) - 36px) / 2);
+      bottom: calc(14px + min(max(calc(19 * var(--mu-vmin)), 72px), 108px) + 8px); width: 36px; height: 36px; font-size: 17px;
     }
     /* The skill panel: every skill the hero has; a tap puts it on the screen or takes it off. */
     #mu-skill-panel {
@@ -382,6 +398,48 @@
       return navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
     }
     const isMobile = detectMobile();
+
+    // The game lays its windows out for a screen at least 480 high (UI/Scaling/UITransform.cpp) and a phone on its side
+    // has about 360, which cut the map list and the inventory off at the top. So such a phone's page is laid out 480
+    // high and the browser shrinks it to the screen; --mu-fit is by how much.
+    const kGameMinimumHeight = 480;
+    function fitGameToPhone() {
+      const viewportTag = document.querySelector('meta[name="viewport"]');
+      const deviceViewport = viewportTag.content;
+      const view = window.visualViewport;
+      let fittedWidth = 0;
+      let lastScreen = "";
+      function fit() {
+        const portrait = window.innerHeight > window.innerWidth;
+        // A field being typed into: the keyboard may have taken some of the page's height, so only a turned phone counts.
+        const typing = document.activeElement && document.activeElement.tagName === "INPUT";
+        const now = screen.width + "x" + screen.height + (portrait ? "p" : "l");
+        if (typing && now === lastScreen) return;
+        lastScreen = now;
+        // From the screen's size and the page's proportions only: neither changes with the scale set here, which the
+        // browser may report later than the page's new size.
+        const small = !portrait && Math.min(screen.width, screen.height) < kGameMinimumHeight;
+        const wanted = small ? Math.ceil(kGameMinimumHeight * window.innerWidth / window.innerHeight) : 0;
+        if (Math.abs(wanted - fittedWidth) > 2) {
+          fittedWidth = wanted;
+          viewportTag.content = small ? "width=" + wanted + ", user-scalable=no, viewport-fit=cover" : deviceViewport;
+          document.body.classList.toggle("mu-fit", small);
+        }
+        showScale();
+      }
+      function showScale() {
+        const reported = view && view.scale < 1 ? 1 / view.scale : 0;
+        const fallback = fittedWidth / Math.max(screen.width, screen.height);
+        const scale = fittedWidth ? Math.max(1, reported || fallback) : 1;
+        document.documentElement.style.setProperty("--mu-fit", scale.toFixed(4));
+      }
+      window.addEventListener("resize", fit);
+      window.addEventListener("orientationchange", fit);
+      if (view) view.addEventListener("resize", showScale);
+      document.addEventListener("focusout", () => setTimeout(fit, 300));
+      fit();
+    }
+    if (isMobile) fitGameToPhone();
 
     // ---- Loader ---------------------------------------------------------------------------------------------------
     const loader = {
@@ -1549,7 +1607,9 @@
         let dy = (event.clientY - rect.top - radius) / radius;
         const length = Math.hypot(dx, dy);
         if (length > 1) { dx /= length; dy /= length; }
-        knob.style.transform = "translate(" + (dx * radius * 0.6) + "px," + (dy * radius * 0.6) + "px)";
+        // In the pad's own pixels: the controls may be drawn scaled (--mu-fit).
+        const reach = pad.offsetWidth / 2 * 0.6;
+        knob.style.transform = "translate(" + (dx * reach) + "px," + (dy * reach) + "px)";
         if (length < kDeadZone) sendPad(0, 0);
         else sendPad(Math.round(dx / length * 1000), Math.round(dy / length * 1000));
       }
