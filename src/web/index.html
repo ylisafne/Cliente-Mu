@@ -558,6 +558,42 @@
       return null;
     }
 
+    // ---- GPU pipelines made when first used --------------------------------------------------------------------------
+    // The renderer asks for every pipeline it may ever draw with as it starts (over a thousand; the login screen draws
+    // with about ten). The browser takes the calls at once and compiles afterwards, and the first thing that waits for
+    // the GPU (SDL reading back the mouse cursor's canvas) then stands still until all are done: 10 to 27 s. So a
+    // pipeline asked for is only noted here, and made when a pass first draws with it. ?pipelines=all makes them all.
+    function makePipelinesWhenUsed() {
+      if (params.get("pipelines") === "all" || !window.GPUDevice || !window.GPURenderPassEncoder) return;
+      const create = GPUDevice.prototype.createRenderPipeline;
+      class PipelineWhenUsed {
+        constructor(device, descriptor) {
+          this.device = device;
+          this.descriptor = descriptor;
+          this.label = descriptor.label || "";
+          this.pipeline = null;
+        }
+        made() {
+          if (!this.pipeline) {
+            this.pipeline = create.call(this.device, this.descriptor);
+            this.device = null;
+            this.descriptor = null;
+          }
+          return this.pipeline;
+        }
+        getBindGroupLayout(index) { return this.made().getBindGroupLayout(index); }
+      }
+      GPUDevice.prototype.createRenderPipeline = function (descriptor) { return new PipelineWhenUsed(this, descriptor); };
+      for (const encoder of [window.GPURenderPassEncoder, window.GPURenderBundleEncoder]) {
+        if (!encoder) continue;
+        const setPipeline = encoder.prototype.setPipeline;
+        encoder.prototype.setPipeline = function (pipeline) {
+          setPipeline.call(this, pipeline instanceof PipelineWhenUsed ? pipeline.made() : pipeline);
+        };
+      }
+    }
+    makePipelinesWhenUsed();
+
     // ---- Content cache ----------------------------------------------------------------------------------------------
     // Every content file the page downloads is kept in Cache Storage, under a name that changes with the content's
     // manifest (sizes and paths): a new build with other files starts a new cache and drops the old ones. Without Cache
