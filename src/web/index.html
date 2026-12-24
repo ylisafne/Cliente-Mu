@@ -410,6 +410,12 @@
           this.log.classList.add("shown");
         }
       },
+      // Takes a failure back: what was given up on came through after all.
+      recover() {
+        this.failed = false;
+        this.actions.classList.remove("shown");
+        this.log.classList.remove("shown");
+      },
       hide() { this.root.classList.add("hidden"); },
     };
     document.getElementById("mu-loader-retry").onclick = () => location.reload();
@@ -958,32 +964,48 @@
     }
 
     // The loader stays until the game shows its login (or a later scene): the game's start, before it draws anything,
-    // must not look like a black page. One that does not get there, or ends, shows why.
+    // must not look like a black page. One that does not get there, or ends, shows why. The game loads a part per frame
+    // and a browser draws no frames for a page out of sight (a covered window can still call itself visible), so only the
+    // time in which frames come counts. A start given up on goes on behind the message, which leaves if the game gets
+    // there after all.
     const kLoginScene = 2;
     const kSceneWaitMs = 90000;
     const kScenePollMs = 250;
     const kStartLineChars = 140;
     function waitForFirstScene() {
       loader.show("Iniciando el juego…", 1, "");
-      const started = performance.now();
+      let waitedMs = 0;
+      let gaveUp = false;
+      let lastPoll = performance.now();
+      let frameCame = false;
+      const noteFrame = () => { frameCame = true; };
+      requestAnimationFrame(noteFrame);
       const timer = setInterval(() => {
+        const now = performance.now();
+        if (frameCame) {
+          waitedMs += now - lastPoll;
+          frameCame = false;
+          requestAnimationFrame(noteFrame);
+        }
+        lastPoll = now;
         const scene = Module._mu_web_scene ? Module._mu_web_scene() : -1;
         if (!loader.failed && scene < kLoginScene) {
           // What the game is doing, so that a start that takes long, or stops, says where.
-          const seconds = Math.round((performance.now() - started) / 1000);
+          const seconds = Math.round(waitedMs / 1000);
           const last = logLines.length > 0 ? logLines[logLines.length - 1].replace(/^(\[[^\]]*\] )+/, "") : "";
-          loader.show("Iniciando el juego… " + seconds + " s", 1, last.slice(0, kStartLineChars));
+          loader.show("Iniciando el juego… " + seconds + " s · deja esta pestaña a la vista", 1, last.slice(0, kStartLineChars));
         }
-        if (loader.failed) {
+        if (loader.failed && !gaveUp) {
           clearInterval(timer);
         } else if (scene >= kLoginScene) {
           clearInterval(timer);
+          if (gaveUp) loader.recover();
           startDone = true;
           saveStartLog();
           loader.hide();
           prefetchWhenInGame();
-        } else if (performance.now() - started > kSceneWaitMs) {
-          clearInterval(timer);
+        } else if (!gaveUp && waitedMs > kSceneWaitMs) {
+          gaveUp = true;
           loader.fail("El juego no termina de arrancar.");
         }
       }, kScenePollMs);
@@ -1246,7 +1268,9 @@
     }
 
     setInterval(() => {
-      if (!window.Module || !Module._mu_web_scene || !Module._mu_web_login_shown) return;
+      // Not before the runtime is up: the game's functions are there earlier, but its constructors, which run last,
+      // would undo what they set (mu_web_login_replace).
+      if (!runtimeReady || !window.Module || !Module._mu_web_scene || !Module._mu_web_login_shown) return;
       autoLogIn();
       updateLoginPanel();
     }, kWebSessionPollMs);
