@@ -45,6 +45,9 @@ public:
     // The server the connect server knows by this ID (CServerInfo::m_iConnectIndex), and the
     // group it is in. nullptr (and no group) when the list doesn't have it.
     CServerInfo* FindServer(int iConnectIndex, CServerGroup*& pServerGroup);
+    // The server, and its group, when the login screen lists exactly one (of the groups the
+    // display placed, CServerGroup::m_iBtnPos); nullptr (and no group) with none or several.
+    CServerInfo* FindOnlyListedServer(CServerGroup*& pServerGroup);
 
     int GetServerGroupSize();
 

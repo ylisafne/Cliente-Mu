@@ -8,6 +8,7 @@
 #include "Core/Utilities/Log/MuLogger.h"
 
 #include <SDL3/SDL_gpu.h>
+#include <emscripten/emscripten.h>
 #include <XDL_wgpu.h>
 #include <webgpu/webgpu.h>
 
@@ -127,9 +128,25 @@ void OnUncapturedError(const WGPUDevice*, WGPUErrorType type, WGPUStringView mes
     mu::log::Get("render")->error("WebGPU error {}: {}", static_cast<int>(type), ToView(message));
 }
 
+// clang-format off
+// The page's Module.muOnGpuLost (src/web/index.html): the game can't draw again on a lost device, so the page says so
+// and offers to reload. Called on the main thread, where the device's callbacks come.
+EM_JS_DEPS(mu_page_gpu_lost, "$UTF8ToString");
+EM_JS(void, mu_page_gpu_lost, (const char* message, int length), {
+    if (typeof Module.muOnGpuLost === 'function') Module.muOnGpuLost(UTF8ToString(message, length));
+});
+// clang-format on
+
 void OnDeviceLost(const WGPUDevice*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*)
 {
     mu::log::Get("render")->error("WebGPU device lost ({}): {}", static_cast<int>(reason), ToView(message));
+    // Destroyed and CallbackCancelled are the client's own shutdown; any other loss is the browser's (its GPU process
+    // died or reset) and leaves the game without a device.
+    if (reason != WGPUDeviceLostReason_Destroyed && reason != WGPUDeviceLostReason_CallbackCancelled)
+    {
+        const std::string_view text = ToView(message);
+        mu_page_gpu_lost(text.data(), static_cast<int>(text.size()));
+    }
 }
 
 void OnDevice(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void*, void*)

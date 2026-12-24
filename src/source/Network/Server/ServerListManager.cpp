@@ -450,6 +450,28 @@ CServerInfo* CServerListManager::FindServer(int iConnectIndex, CServerGroup*& pS
     return nullptr;
 }
 
+CServerInfo* CServerListManager::FindOnlyListedServer(CServerGroup*& pServerGroup)
+{
+    pServerGroup = nullptr;
+    CServerInfo* pOnlyServer = nullptr;
+    for (const auto& entry : m_mapServerGroup)
+    {
+        if (entry.second->m_iBtnPos < 0)
+            continue;
+        for (CServerInfo* pServerInfo : entry.second->m_listServerInfo)
+        {
+            if (pOnlyServer != nullptr)
+            {
+                pServerGroup = nullptr;
+                return nullptr;
+            }
+            pOnlyServer = pServerInfo;
+            pServerGroup = entry.second;
+        }
+    }
+    return pOnlyServer;
+}
+
 void CServerListManager::SetSelectServerInfo(int groupId, const wchar_t* pszName, int iIndex,
                                              const Data::ServerList::ChannelSettings& channel)
 {

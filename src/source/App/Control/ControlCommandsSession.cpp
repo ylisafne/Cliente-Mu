@@ -296,6 +296,14 @@ private:
             return Fail(response, ErrorCode::NotConnected, "no server group named as asked for");
         }
 
+        // With a single server the login screen joined it itself (CServerSelWin::JoinOnlyServer).
+        if (g_ServerSelWin.JoinedOnlyServer())
+        {
+            m_stage = Stage::JoiningServer;
+            m_joiningSince = std::chrono::steady_clock::now();
+            return Status::Running;
+        }
+
         if (!g_ServerSelWin.SelectServer(m_serverGroup.c_str(), m_serverIndex))
         {
             // Everything else may be a "not yet": the list may still be

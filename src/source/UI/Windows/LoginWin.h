@@ -40,6 +40,11 @@ public:
     // credentials in config.ini. The manual path calls it after validating
     // what the player typed; automation calls it directly.
     void SubmitCredentials(const wchar_t* pszUsername, const wchar_t* pszPassword);
+    // Back to the server list, as the Cancel button does.
+    void Cancel();
+    // The browser page shows a login form of its own in place of this window (App/Platform/Adapters/PageBridgeWeb.cpp):
+    // the window stays open for the login flow, but its document is hidden and it takes no keys.
+    void SetReplacedByPage(bool replaced);
 
     // Error-recovery focus redirection (WSclient.cpp on connect, MsgWin.cpp per login-failure
     // reason). selectAll reproduces the native GiveFocus(TRUE) that pre-selected the text so a
@@ -97,6 +102,7 @@ protected:
 
 private:
     int FirstLoad = 0;
+    bool m_replacedByPage = false;
 
     // Shared by the immediate RmlUi callbacks and UpdateWhileActive()'s keyboard polling; each
     // re-checks the "remember password" prompt's live Pending state itself.

@@ -159,14 +159,18 @@ def main(argv):
         for suffix, paths in zip(suffixes, chunks):
             url = write_chunk(folder, name + suffix, paths, written)
             index[name].append({"url": url, "bytes": (folder / url).stat().st_size})
+    # The index first, then the packs it no longer names: a page never finds an index naming a pack that is gone.
+    # Bytes, not text, for the "\n" line ends with any Python 3 (write_text has no newline before 3.10).
     named = {chunk["url"] for chunks in index.values() for chunk in chunks}
+    data = (json.dumps({"packs": index}, indent=1, sort_keys=True) + "\n").encode("utf-8")
+    target = folder / INDEX
+    if not target.exists() or target.read_bytes() != data:
+        partial = target.with_suffix(".partial")
+        partial.write_bytes(data)
+        partial.replace(target)
     for old in (folder / PACKS_FOLDER).glob("*") if (folder / PACKS_FOLDER).is_dir() else []:
         if old.is_file() and f"{PACKS_FOLDER}/{old.name}" not in named:
             old.unlink()
-    text = json.dumps({"packs": index}, indent=1, sort_keys=True) + "\n"
-    target = folder / INDEX
-    if not target.exists() or target.read_text(encoding="utf-8") != text:
-        target.write_text(text, encoding="utf-8", newline="\n")
     total = sum((folder / url).stat().st_size for url in named)
     print(f"{INDEX}: {len(index)} packs, {len(named)} files, {total / 1048576:.1f} MB")
     return 0

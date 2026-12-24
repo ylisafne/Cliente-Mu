@@ -185,7 +185,10 @@ void CServerSelWin::Show(bool bShow)
             m_RmlView.Document()->Hide();
     }
     if (bShow)
+    {
         m_fitPending = true;
+        m_joinedOnlyServer = false;
+    }
 }
 
 void CServerSelWin::UpdateDisplay()
@@ -471,6 +474,21 @@ void CServerSelWin::ResumeServerPick(int connectIndex)
     // A server that filled up meanwhile gets the answer a click on it gets.
     ShowGroup(pServerGroup);
     PickServer(pServerInfo);
+}
+
+bool CServerSelWin::JoinOnlyServer()
+{
+    CServerGroup* pServerGroup = nullptr;
+    CServerInfo* pServerInfo = g_ServerListManager->FindOnlyListedServer(pServerGroup);
+    if (pServerInfo == nullptr ||
+        Data::ServerList::GetLoadState(pServerInfo->m_iPercent) != Data::ServerList::LoadState::Open)
+    {
+        return false;
+    }
+
+    ShowGroup(pServerGroup);
+    m_joinedOnlyServer = ConnectToServer(pServerInfo);
+    return m_joinedOnlyServer;
 }
 
 bool CServerSelWin::SelectServer(const wchar_t* groupName, int serverIndex)

@@ -120,7 +120,7 @@ set(MU_WEB_LINK_OPTIONS
   # The page's touch controls ask the game a few things (App/Platform/Adapters/PageBridgeWeb.cpp), which nothing in
   # the game calls: kept in the link by name.
   -Wl,-u,mu_web_scene -Wl,-u,mu_web_hero_screen_position -Wl,-u,mu_web_text_input_active
-  -Wl,-u,mu_web_login_shown -Wl,-u,mu_web_login_clear -Wl,-u,mu_web_login_put -Wl,-u,mu_web_login_submit
+  -Wl,-u,mu_web_login_shown -Wl,-u,mu_web_login_clear -Wl,-u,mu_web_login_put -Wl,-u,mu_web_login_submit -Wl,-u,mu_web_login_replace -Wl,-u,mu_web_login_cancel
   -Wl,-u,mu_web_skill_slot_count -Wl,-u,mu_web_skill_type -Wl,-u,mu_web_skill_icon -Wl,-u,mu_web_skill_name_char
   -Wl,-u,mu_web_skill_cooldown -Wl,-u,mu_web_hotkey_skill -Wl,-u,mu_web_current_skill -Wl,-u,mu_web_select_skill
   -Wl,-u,mu_web_set_skill_held -Wl,-u,mu_web_set_attack_held -Wl,-u,mu_web_stop_walk
@@ -156,7 +156,7 @@ function(mu_web_add_xdl_wgpu)
   target_link_libraries(Main PRIVATE MuXdlWgpu)
   target_link_options(Main PRIVATE ${MU_WEB_LINK_OPTIONS})
 
-  # The page, beside Main.js, with the files it downloads before the game starts (content-preload.txt, recorded with
+  # The page, beside Main.js, with its web shop (shop.js) and the files it downloads before the game starts (content-preload.txt, recorded with
   # scripts/serve_web.py --record), and the list of content files it reads from the server
   # (Core/Content/Adapters/ContentSourceHttp.cpp), written after the assets and shaders are beside Main. Then the
   # content packs (scripts/web_content_packs.py): the start's files and each map's as one compressed file each. Last,
@@ -165,6 +165,8 @@ function(mu_web_add_xdl_wgpu)
   add_custom_command(TARGET Main POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${REPO_ROOT}/src/web/index.html"
       "$<TARGET_FILE_DIR:Main>/index.html"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${REPO_ROOT}/src/web/shop.js"
+      "$<TARGET_FILE_DIR:Main>/shop.js"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${REPO_ROOT}/src/web/content-preload.txt"
       "$<TARGET_FILE_DIR:Main>/content-preload.txt"
     COMMAND "${Python3_EXECUTABLE}" "${REPO_ROOT}/scripts/web_content_manifest.py" "$<TARGET_FILE_DIR:Main>"

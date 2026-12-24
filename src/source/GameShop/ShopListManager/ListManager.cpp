@@ -11,6 +11,7 @@
 #include "stdafx.h"
 #ifdef KJH_ADD_INGAMESHOP_UI_SYSTEM
 #include "ListManager.h"
+#include "ShopScriptText.h"
 #include <condition_variable>
 #include <filesystem>
 #include <iterator>
@@ -131,7 +132,7 @@ bool CListManager::IsScriptFileExist() // OK
     {
         std::wstring file_path = path + *(it);
 
-        if (GetFileAttributes(file_path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        if (!GameShop::ScriptText::Exists(file_path))
         {
             return 0;
         }

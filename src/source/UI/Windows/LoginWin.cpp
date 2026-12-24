@@ -203,7 +203,7 @@ void CLoginWin::Show(bool bShow)
     // text input now that the fields are RmlUi's -- no separate widget state to drive (#447).
     if (m_RmlView.Document())
     {
-        if (bShow) { SyncRmlModel(); m_RmlView.Document()->Show(); }
+        if (bShow && !m_replacedByPage) { SyncRmlModel(); m_RmlView.Document()->Show(); }
         else if (m_RmlView.Document()->IsVisible())
             m_RmlView.Document()->Hide();
     }
@@ -213,6 +213,13 @@ void CLoginWin::Release()
 {
     // Hide, not unload -- the document/model are created once and reused.
     Show(false);
+}
+
+void CLoginWin::Cancel() { SubmitCancel(); }
+
+void CLoginWin::SetReplacedByPage(bool replaced)
+{
+    m_replacedByPage = replaced;
 }
 
 void CLoginWin::RmlClickOk() { SubmitLogin(); }
@@ -344,7 +351,7 @@ bool CLoginWin::UpdateWhileShown()
     // polling in UpdateWhileActive(). WasSysMenuToggledByEscThisFrame() is needed in addition to
     // g_SysMenuWin.IsVisible() because an Esc that just closed the menu this frame already reads
     // back IsVisible()==false.
-    SetActive(!(g_CreditWin.IsVisible() || g_MsgWin.IsVisible() || g_SysMenuWin.IsVisible() ||
+    SetActive(!(m_replacedByPage || g_CreditWin.IsVisible() || g_MsgWin.IsVisible() || g_SysMenuWin.IsVisible() ||
                 CSceneUICoordinator::Instance().WasSysMenuToggledByEscThisFrame() || rememberPasswordPromptPending ||
                 UI::Login::RememberPasswordChoiceState() == UI::Login::RememberPasswordChoice::Pending));
 
@@ -398,7 +405,7 @@ void CLoginWin::RevokeSavedCredentialsIfEdited()
 
 bool CLoginWin::Render()
 {
-    if (FirstLoad)
+    if (FirstLoad && !m_replacedByPage)
     {
         // Land on whichever field the player still has to fill in.
         if (wcslen(m_Username) > 0)
@@ -416,7 +423,7 @@ bool CLoginWin::Render()
     // Through the transition-only helper, not a bare Show(): this runs every frame, and
     // ElementDocument::Show() defaults to FocusFlag::Auto, which would hand focus back to the
     // document and blur #input_account/#input_password on every single frame.
-    UI::RmlBridge::SyncDocumentVisibility(m_RmlView.Document(), !coveredByCredits);
+    UI::RmlBridge::SyncDocumentVisibility(m_RmlView.Document(), !coveredByCredits && !m_replacedByPage);
 
 
     // Everything renders via the RmlUi overlay now, the two credential fields included, so there's
@@ -439,7 +446,8 @@ void CLoginWin::ApplyCredentialLimits()
 
 void CLoginWin::FocusCredentialField(const char* elementId, bool selectAll)
 {
-    if (!m_RmlView.Document()) return;
+    // A focused field would take the keys the page's form gets.
+    if (!m_RmlView.Document() || m_replacedByPage) return;
 
     Rml::Element* field = m_RmlView.Document()->GetElementById(elementId);
     if (field == nullptr || !field->Focus())

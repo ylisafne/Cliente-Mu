@@ -13,9 +13,9 @@
 #include "BannerInfo.h"
 #include "StringToken.h"
 #include "StringMethod.h"
+#include "ShopScriptText.h"
 
 #include <atomic>
-#include <filesystem>
 #include <iterator>
 
 #include "GameShop/FileDownloader/ShopDownload.h"
@@ -64,8 +64,7 @@ bool CBannerInfo::SetBanner(std::wstring strdata, std::wstring strDirPath, bool 
 
         StringCchPrintf(this->BannerImagePath, std::size(this->BannerImagePath), L"%ls%ls", strDirPath.c_str(), sub.c_str());
 
-        std::error_code error;
-        if (bDonwLoad || !std::filesystem::exists(std::filesystem::path(this->BannerImagePath), error))
+        if (bDonwLoad || !GameShop::ScriptText::Exists(this->BannerImagePath))
         {
             const std::atomic_bool cancel = false;
             ShopDownload::DownloadFile(this->BannerImageURL, this->BannerImagePath, L"", L"", true, &cancel);

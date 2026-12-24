@@ -20,6 +20,11 @@ So servers 0 to 19 are the channels 1 to 20 of group 0, servers 20 to 39 those
 of group 1, and so on. On OpenMU the ID is the game server's *Server ID* in the
 admin panel; to put a server into a second group, give it an ID from 20 to 39.
 
+- **Only one server:** when the list would show a single channel (of all the
+  groups shown), the login screen doesn't show it: it joins that channel and
+  goes straight to the login window. Cancel there brings the login window back
+  the same way. A full or overloaded single server shows the list, so the player
+  sees why. With two or more channels the list is shown as always.
 - **Groups:** one button per group, in the order of the list. A server whose
   group is not in the list is not shown at all.
 - **Test server:** of the groups marked as test server, the login screen
