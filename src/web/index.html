@@ -1933,6 +1933,8 @@
 
       // Shows the controls in the game's main scene, and the keyboard while a text field takes text.
       setInterval(() => {
+        // Not before the runtime is up: a call into the game while it still initializes froze the page on phones.
+        if (!runtimeReady) return;
         const scene = bridge("mu_web_scene");
         const inGame = scene ? scene() === kMainScene : false;
         if (!inGame && document.body.classList.contains("mu-in-game")) { releaseAllSkills(); closeSkillPanel(); }
